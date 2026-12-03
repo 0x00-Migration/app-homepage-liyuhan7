@@ -335,6 +335,21 @@ export function invalidateEnvCache() {
   cache.del(cacheKey);
 }
 
+export function resetConfigToDefault(config) {
+  if (!existsSync(CONF_DIR)) {
+    mkdirSync(CONF_DIR, { recursive: true });
+  }
+  const targetPath = join(/* turbopackIgnore: true */ CONF_DIR, config);
+  const skeletonPath = resolveSkeletonFile(config);
+  if (skeletonPath) {
+    copyFileSync(/* turbopackIgnore: true */ skeletonPath, /* turbopackIgnore: true */ targetPath);
+  } else {
+    const fallbackContent = DEFAULT_SKELETON_CONTENTS[config] ?? "";
+    writeFileSync(/* turbopackIgnore: true */ targetPath, fallbackContent, "utf8");
+  }
+  invalidateEnvCache();
+  return readFileSync(/* turbopackIgnore: true */ targetPath, "utf8");
+}
 
 export default function checkAndCopyConfig(config) {
   // Ensure config directory exists

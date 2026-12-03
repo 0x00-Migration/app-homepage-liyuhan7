@@ -1,73 +1,76 @@
 # Homepage for Dopame OS
 
 ## 原项目
-- 地址：<https://github.com/gethomepage/homepage>
-- 版本：`v2.9.1`（`ba7db55cb5ce0d5999d1a0d85b8b153dfd927d54`）
-- 许可证：`GPL-3.0`（见根目录 `LICENSE`）
+- **地址**：<https://github.com/gethomepage/homepage>
+- **版本**：`v2.9.1`（commit `ba7db55cb5ce0d5999d1a0d85b8b153dfd927d54`）
+- **许可证**：`GPL-3.0`（原文保留于根目录 [LICENSE](LICENSE)）
 
 ## 改了什么
-相对上游 `gethomepage/homepage v2.9.1` 的全部源码改动如下（对应 [`patches/`](./patches/)）：
+相对干净上游 `v2.9.1` 的全部源码改动均归档在 [patches/](patches/)：
 
-- **Dopame 运行环境与持久化适配**（[`0001-dopame-host-and-config-dir.patch`](./patches/0001-dopame-host-and-config-dir.patch)）：
-  - `src/utils/auth.js`：放行 `acde.local`、`localhost`、`127.0.0.1`、`[::1]`（兼容端口与 `HOMEPAGE_ALLOWED_HOSTS`），使页面在 Dopame 同源 `http://acde.local` 下可直接访问。
-  - `next.config.js`：`outputFileTracingIncludes` 追加 `./src/skeleton/**`，让 standalone 打包产物包含默认骨架文件。
-  - `src/utils/config/config.js`：`CONF_DIR` 优先读取 `HOMEPAGE_CONFIG_DIR`，其次 `ACDE_APP_DATA/config`；导出 `ASSETS_DIR`（`ACDE_APP_DATA/assets`）与 `ENV_FILE`（`ACDE_APP_DATA/config/.env`）；`getCachedEnvironmentVars` 合并读取本地 `.env` 中的 `HOMEPAGE_VAR_*` / `HOMEPAGE_FILE_*` 并支持保存时刷新缓存；`checkAndCopyConfig` 多路径定位骨架文件并提供全套默认文件回退。
-  - `src/widgets/calendar/component.jsx`：将日历集成的动态路径导入改为显式静态映射表，使 Next.js 16.5 Turbopack 生产构建不会将同目录 `*.test.jsx` 卷入产物。
-  - `src/utils/proxy/http.js`：`httpProxy` 遇到瞬时 `ECONNRESET`/`ETIMEDOUT` 时自动以 IPv4 重试一次，`cachedRequest` 仅缓存成功响应，避免天气等外部 API 因瞬时抖动被长期缓存为错误。
-  - `package.json`、`src/utils/noop-cpu-features/*`：移除 `only-allow pnpm` 限制，加入 `@acde/api` 与 `acde:*` 脚本；通过 `overrides` 将 `dockerode > docker-modem > ssh2` 的可选 V8 NAN 原生插件 `cpu-features` 替换为纯 JS 空实现，以满足 Dopame / Bun 运行时要求。
-- **开箱即用实时服务配置与多页签布局**（[`0002-default-skeleton-configs.patch`](./patches/0002-default-skeleton-configs.patch)，另含 `public/images/backdrop.jpg`）：
-  - `src/skeleton/*.yaml` 与 `public/icons/*.svg`：预置暗色毛玻璃默认视觉（不锁死 `theme`/`color`，保留原版页脚明暗主题与 22 色调色板开关；启用 `cardBlur: md`、`blockStyle: refined`、本地暗色壁纸 `/images/backdrop.jpg`）与双页签布局（`Dashboard` / `Feeds & Calendar`）：
-    - 顶部信息栏：主机资源（CPU、内存、磁盘、运行时长）、`openmeteo` 实时天气、时钟与多引擎搜索。
-    - `Dashboard` 页签：3 张带 `customapi` 实时指标与 `siteMonitor` 的服务卡片（`npmmirror Registry`、`GitHub Status`、`Cloudflare Status`）、3 张生态与文档卡片及 2 组 6 条书签。
-    - `Feeds & Calendar` 页签：2 张实时 RSS `feed` 卡片（`Next.js Blog`、`Node.js Blog`）与月视图 `calendar` 日历卡片。
-  - `src/components/widgets/datetime/datetime.jsx`：为日期时间文本增加 `whitespace-nowrap`，避免在盒式顶栏中换行截断。
-- **磁盘查询与搜索组件适配**（[`0003-resources-disk-fallback.patch`](./patches/0003-resources-disk-fallback.patch)）：
-  - `src/pages/api/widgets/resources.js`：当磁盘监控请求 `/` 未命中精确挂载点时回退至首个磁盘设备 `fsSize[0]`，不影响 Linux `/` 精确匹配。
-  - `src/pages/api/search/searchSuggestion.js`：将搜索联想请求升级为标准浏览器 UA，百度联想地址使用 `https://`，确保 Bing 与百度联想接口稳定返回结果。
-  - `src/components/widgets/search/search.jsx`：改为原生 `<ContainerForm callback={handleSubmit}>` 结构，支持防抖联想下拉、显式搜索提交按钮、方向键/回车/点击建议提交以及搜索引擎下拉切换。
-- **Dopame 系统能力桥接、完整配置/变量/资源管理与快捷启动**（[`0004-dopame-bridge-and-config-editor.patch`](./patches/0004-dopame-bridge-and-config-editor.patch)）：
-  - `src/pages/api/dopame/config.js`：新增受 `withAllowedHost` 保护的配置接口，支持读写全部 9 份原版配置文件（`services.yaml`、`bookmarks.yaml`、`widgets.yaml`、`settings.yaml`、`docker.yaml`、`kubernetes.yaml`、`proxmox.yaml`、`custom.css`、`custom.js`）及本地 `.env` 变量文件，写入前做 YAML/分组/`.env` 校验，写入后同步失效环境变量与 SSR 缓存。
-  - `src/pages/api/dopame/assets/index.js`、`src/pages/api/dopame/assets/[...path].js`：新增受 `withAllowedHost` 保护的自定义资源管理与读取接口，将自定义图标与壁纸持久化在 `ACDE_APP_DATA/assets/{icons,images}`（限制扩展名与 5 MB 上限、防路径穿越、SVG 返回 `sandbox` CSP 头），供 `services.yaml` 与 `settings.yaml` 直接引用 `/api/dopame/assets/...`。
-  - `src/pages/api/dopame/open.js`：新增受 `withAllowedHost` 保护的外链打开接口（仅允许 `http/https`，`shell: false` 呼起系统默认浏览器），在单应用独立模式下 `acde:open` 不可用时作为降级通路。
-  - `src/components/dopame/DopameBridge.jsx`、`src/pages/_app.jsx`、`src/pages/index.jsx`：纯客户端动态加载 `acde:open` 与 `acde:actions`；拦截外部链接点击与 `window.open`（优先 `acde:open`，回退 `/api/dopame/open` 并给出 Toast 反馈）；注册 5 个总管 action 处理器；提供 3 页签 `Edit Config` 弹窗（9 份配置文件 / `.env` 变量 / 自定义图标与壁纸）与 `Quick Launch`（`Ctrl+K` 快捷键与弹窗按键冲突保护）。
-  - `src/components/toggles/theme.jsx`：为主题切换图标包裹语义 `<button>` 与 `aria-label`/`aria-pressed`。
-- **Dopame 应用配置**：新增 [`acde.config.jsonc`](./acde.config.jsonc)（`id: "homepage"`、`framework: "next"`、`size: [1280, 800]`、`capabilities: { openFiles: true }` 与 5 个 `actions`）及 `bun.lock`。
+- **运行环境、持久化、代理与 Bun 兼容**（[0001-dopame-host-and-config-dir.patch](patches/0001-dopame-host-and-config-dir.patch)）：
+  - `src/utils/auth.js`：允许来源默认放行 `acde.local`、`localhost`、`127.0.0.1`、`[::1]`，适配 Dopame 同源 `http://acde.local`。
+  - `next.config.js` 与 `src/utils/config/config.js`：将 `./src/skeleton/**` 打入 Next.js standalone 产物；配置目录默认指向 `$ACDE_APP_DATA/config`，自定义资源目录指向 `$ACDE_APP_DATA/assets`，自动合并读取 `$ACDE_APP_DATA/config/.env` 变量，并在多路径缺失时回退内置骨架配置。
+  - `src/widgets/calendar/component.jsx`：将动态模板路径改为静态映射表，避免 Next.js 16 生产构建误打包 `*.test.jsx`。
+  - `src/utils/proxy/http.js`：补充 `HTTP CONNECT` 代理隧道支持（读取系统或 `.env` 中的 `HTTPS_PROXY`/`HTTP_PROXY`），并处理瞬时连接重置重试与超时降级。
+  - `package.json` 与 `src/utils/noop-cpu-features/`：移除 `only-allow pnpm` 限制，并通过 `overrides` 将 `ssh2` 的可选 V8 NAN 原生插件 `cpu-features` 替换为纯 JS 空实现，兼容 Dopame / Bun 运行时。
+- **开箱即用暗色毛玻璃默认配置与多页签布局**（[0002-default-skeleton-configs.patch](patches/0002-default-skeleton-configs.patch)，含本地资源 `public/images/backdrop.jpg`、`public/icons/*.svg`）：
+  - 预置本地暗色壁纸、毛玻璃卡片（`cardBlur: md`）、全部本地 SVG 图标，不锁死 `theme`/`color` 以保留页脚明暗与 22 色切换开关；默认启用 `Dashboard`（实时指标服务卡片、生态文档卡片与书签）和 `Feeds & Calendar`（RSS 订阅与月视图日历）两页签，并为 `datetime.jsx` 防止日期换行截断。
+- **磁盘挂载回退与搜索交互修复**（[0003-resources-disk-fallback.patch](patches/0003-resources-disk-fallback.patch)）：
+  - `src/pages/api/widgets/resources.js`：请求 `disk: /` 未命中精确挂载点时回退至首个磁盘设备 `fsSize[0]`，不影响 Linux `/` 精确匹配。
+  - `src/pages/api/search/searchSuggestion.js` 与 `src/components/widgets/search/search.jsx`：升级联想请求 UA、增加 4 秒超时与不可达静默降级、百度联想切至 HTTPS；重写搜索栏为原生表单，支持防抖联想、显式搜索按钮、键盘导航与多引擎切换。
+- **Dopame 系统桥接、配置中心与总管闭环**（[0004-dopame-bridge-and-config-editor.patch](patches/0004-dopame-bridge-and-config-editor.patch)）：
+  - 新增受 `withAllowedHost` 保护的接口：`/api/dopame/config`（读写/校验/重置 9 份配置与 `.env`）、`/api/dopame/assets`（上传/读取/删除自定义图标与壁纸，限 5 MB 与白名单扩展名，防路径穿越）及 `/api/dopame/open`（`acde:open` 在单应用模式不可用时的受控浏览器降级通路）。
+  - 客户端 `DopameBridge` 动态加载 `acde:open` 与 `acde:actions`，接管外链点击与 `window.open`，注册 9 个总管 action，提供 `Edit Config` 四页签配置中心与 `Quick Launch`（`Ctrl+K`），并将页脚主题开关包裹为语义 `<button>`。
+- **应用清单**：[acde.config.jsonc](acde.config.jsonc) 配置 `id: "homepage"`、`framework: "next"`、`size: [1280, 800]`、`capabilities: { openFiles: true }` 与 9 项 `actions`。
 
 ## 服务
-- **随包带的**：Next.js standalone 后端（`.acde/backend/server.js`，Next.js `16.5.0`），由 `acdev` 托管，端口 `3000`；Linux / Dopame OS 经 `AF_UNIX`（`$ACDE_APP_SOCKETS/3000.sock`）通信，Windows 经私有管道（`ACDE_APP_CHANNEL=fd`）通信，不监听宿主机 TCP 端口。
-- **现场安装的**：无。
+- **随包带的**：
+  - **Next.js standalone 后端**（`.acde/backend/server.js`，Next.js `16.5.0`），监听端口 `3000`。在 Linux / Dopame OS 下由 `acde-listen.js` 自动映射为 **`$ACDE_APP_SOCKETS/3000.sock`**（AF_UNIX 套接字；Windows 开发走 `ACDE_APP_CHANNEL=fd` 私有管道），不开放宿主机 TCP 端口。
+  - **数据持久化**：所有用户配置、变量与上传资源存于 `$ACDE_APP_DATA/config/`（9 份 YAML/CSS/JS 与 `.env`）及 `$ACDE_APP_DATA/assets/{icons,images}/`，关闭重启不丢失。
+- **现场安装的**：无。无需数据库、Docker 或其他外部守护进程（Docker/Kubernetes/Proxmox 发现为上游可选扩展，不配不影响独立运行）。
+- **构建命令**：
+  ```sh
+  bun install --frozen-lockfile
+  acdev check --platform linux
+  acdev build
+  ```
 
 ## 核心功能怎么验
-1. **实时服务集成卡片（`customapi` + `siteMonitor`）**：运行 `acdev dev` → `Dashboard` 页签显示 `Live Services` 组 3 张实时指标卡片（`npmmirror Registry` 实时包数与当日下载量、`GitHub Status` 与 `Cloudflare Status` 实时状态/服务数/事件数）及 `Dopame & Docs` 组 3 张卡片，右上角均显示绿色 `ms` 延迟，点击卡片在默认浏览器打开并弹出 Toast。
-2. **多页签、RSS 订阅与月视图日历**：点击顶栏 `Feeds & Calendar` 页签 → 显示 `Next.js Blog` 与 `Node.js Blog` 最新 5 条 RSS 文章（点击文章可打开外链）及下方交互式月视图 `Calendar`。
-3. **书签分组与跳转**：在 `Dashboard` 页签查看 `Community & Docs` 与 `Tools & Search` 两组共 6 条书签，点击任意条目 → 在默认浏览器打开对应链接并弹出 Toast。
-4. **搜索、联想与 QuickLaunch**：在顶部搜索框（默认 `Bing`）输入关键字 → 弹出实时联想并支持 `Bing`/`Baidu`/`DuckDuckGo`/`Google` 切换；点击底部 `Quick Launch` 或按 `Ctrl+K`（或在空白处直接打字）→ 呼出全局命令面板，输入 `npm` 同时匹配书签、服务（含描述）与搜索建议，按 `Escape` 关闭。
-5. **主机资源、实时天气、时钟与原版主题切换**：查看顶栏 → 实时显示 CPU、内存、磁盘、运行时长、`Shanghai` 实时天气与当前日期时间；点击左下角调色板可在 22 套主题色间切换，点击右下角开关可在暗色/亮色间切换并刷新。
-6. **持久化与稳定性**：在 `Edit Config` 中修改配置、`.env` 变量或上传自定义资源并保存（编辑期间按键不误触 QuickLaunch）→ 刷新生效，执行 `acdev stop` 重启后仍保留；`acdev console --level errors` 与 `acdev network --failed` 均为空。
+1. **服务分组与卡片展示**：启动应用 → `Dashboard` 页签显示 `Live Services`（`npmmirror Registry`、`GitHub Status`、`Cloudflare Status` 含实时 `customapi` 指标）与 `Dopame & Docs`（`0x00 Community`、`Dopame Docs`、`Homepage Docs`）；切换至 `Feeds & Calendar` 页签 → 显示 `Next.js Blog`、`Node.js Blog` RSS 列表与月视图日历。点击服务卡片 → 通过默认浏览器打开外链并显示 Toast 提示。
+2. **书签显示与点击**：在 `Dashboard` 页签查看 `Community & Docs` 与 `Tools & Search` 两组 6 条书签，点击任意书签 → 在默认浏览器打开对应网址并显示 Toast 提示。
+3. **搜索与实时联想**：在顶部搜索框（默认 `Bing`）输入关键字 → 实时弹出联想建议，支持回车提交、点击建议或点击引擎图标切换 `Bing`/`Baidu`/`DuckDuckGo`/`Google`（受限网络可在 `.env` 配置 `HTTPS_PROXY`）。
+4. **站点监控 `siteMonitor` 延迟**：观察 `Dashboard` 服务卡片右上角 → 显示毫秒级 `ms` 响应延迟（使用 HTTP 探测，不依赖 ICMP ping；离线或无外网时仅影响外部探测结果，不影响本地页面与资源监控）。
+5. **主机资源组件**：查看顶栏左侧 → 实时显示本机 CPU 占用率、可用内存、可用磁盘空间与运行时长，一并显示 `Shanghai` 天气与实时时钟；页脚左下角可切换 22 套配色、右下角可切换明暗主题。
+6. **重启持久化**：通过 `Edit Config` 修改书签、服务或主题并保存，完全退出后重启应用 → 改动完整保留。
 
 ## 新功能
-- **应用内配置、变量与资源中心（`Edit Config`）**：在窗口内管理全部 9 份原版配置文件（含 `docker.yaml`、`kubernetes.yaml`、`proxmox.yaml`、`custom.css`、`custom.js`）、本地 `.env` 变量（`{{HOMEPAGE_VAR_*}}` 实时替换）以及持久化自定义图标与壁纸（`/api/dopame/assets/{icons,images}/...`）。
-  - 验证：点击底部 `Edit Config` → 在 `Config Files (9)` 切换并保存任意配置（非法 YAML 内联报错）；在 `Variables (.env)` 添加 `HOMEPAGE_VAR_*` 并在 YAML 中以 `{{HOMEPAGE_VAR_*}}` 引用，保存后生效；在 `Assets (Icons & Wallpapers)` 上传图标/壁纸后可预览、复制 `/api/dopame/assets/...` 路径或删除。
+- **可视化配置管理中心（`Edit Config` → `Quick Manage` & `Config Files (9)`）**：用途：无需手动找磁盘目录，直接在应用内可视化增删服务（内置 Custom API、RSS Feed、Docker、Jellyfin、Gitea、Prometheus、Grafana、Calendar 模板）、增删书签、调整外观，或编辑/导入/导出/一键重置全部 9 份原版配置文件（含带行/列号的 YAML 校验）。→ 验证步骤：点击底部 `Edit Config`，在 `Quick Manage` 新增并删除一条书签；切至 `Config Files (9)` 输入非法 YAML 确认弹出带行号的红色内联报错，点击 `Reset Default` 可恢复默认。
+- **本地环境变量与代理面板（`Edit Config` → `Variables (.env)`）**：用途：在应用内维护 `$ACDE_APP_DATA/config/.env` 中的 `{{HOMEPAGE_VAR_*}}` 模板变量与 `HTTPS_PROXY`/`HTTP_PROXY`，保存后立即刷新后端缓存。→ 验证步骤：打开 `Variables (.env)` 添加变量并保存，确认写入持久化并在模板替换或代理请求中生效。
+- **自定义图标与壁纸资产库（`Edit Config` → `Assets`）**：用途：上传本地图片/SVG 至 `$ACDE_APP_DATA/assets/` 并提供 `/api/dopame/assets/...` 内部路径，支持一键设为桌面壁纸或供服务卡片引用。→ 验证步骤：打开 `Assets` 上传图片，点击预览/一键设为壁纸并重启应用，确认壁纸持续生效。
+- **全局命令面板（`Quick Launch` / `Ctrl+K`）**：用途：一键检索所有服务、描述、书签与搜索建议并快速跳转（编辑配置时自动屏蔽按键避免冲突）。→ 验证步骤：点击底部 `Quick Launch` 或按 `Ctrl+K`，输入 `npm` 匹配对应服务与书签，按 `Escape` 关闭。
 
 ## 总管
-- **总管能操作**：全页面使用原生语义标签，经 `acdev inspect` 可识别：
-  - 搜索栏：`combobox "Search…"`、`button "Submit search"`、`button "Search engine: Bing"`、`listbox "Select search engine"`、`listbox "Search suggestions"` 及对应 `option`。
-  - 页签、主体与页脚：`tab "Dashboard"` / `"Feeds & Calendar"`、各分组折叠 `button`（含 `heading [level=2]`）、服务卡片与书签 `link`、左下角调色板 `button "Change color"`、底部 `button "Edit Config"` / `"Quick Launch"`、右下角刷新与主题切换 `button "Switch to light/dark theme"`。
-  - 配置弹窗：`dialog "Edit Homepage Configuration" [modal]`、`tab "Config Files (9)"` / `"Variables (.env)"` / `"Assets (Icons & Wallpapers)"`、`combobox "Configuration File"`、`textbox "YAML Content"` / `"Environment Variables"`、`combobox "Asset Category"`、`button "Reload"` / `"Cancel"` / `"Save Config"` / `"Save Variables"` / `"Close Config Editor"`，反馈区域使用 `role="status"` / `role="alert"`。
-- **总管能调用**：`acde.config.jsonc` 声明 5 个 action，均由 `acde:actions` 动态注册（注：`acdev 0.1.3` 校验和构建均放行但不写入 manifest，`acdev 1.2.3+` 完整写入并可调用）：
-  - `list_services`（`readOnly: true`）：返回服务分组、卡片、`widgetType` 及实时 `siteMonitor` 状态与延迟。
-  - `list_bookmarks`（`readOnly: true`）：返回 `bookmarks.yaml` 全部书签分组与条目。
-  - `search_suggestions`（`readOnly: true`）：查询搜索联想建议（默认 `Bing`）。
-  - `get_system_resources`（`readOnly: true`）：读取主机 CPU、内存与磁盘用量。
-  - `add_bookmark`（`destructive: false`）：向 `ACDE_APP_DATA/config/bookmarks.yaml` 追加书签并持久化。
-
-```powershell
-'{"includeStatus":true}' | acdev action homepage list_services -
-'{}' | acdev action homepage list_bookmarks -
-'{"query":"homepage","providerName":"Bing"}' | acdev action homepage search_suggestions -
-'{"diskTarget":"/"}' | acdev action homepage get_system_resources -
-'{"group":"Tools & Search","name":"Example","href":"https://example.org","abbr":"EX"}' | acdev action homepage add_bookmark -
-```
+- **总管能操作**：全页面交互元素均采用原生语义标签与可读名称，可通过 `acdev inspect` 直接定位操作：
+  - 搜索区：`combobox "Search…"`、`button "Submit search"`、`button "Search engine: Bing"`、`listbox "Select search engine"`、`listbox "Search suggestions"`。
+  - 主界面与页脚：`tab "Dashboard"` / `"Feeds & Calendar"`、分组折叠 `button`、服务与书签 `link`、`button "Change color"`、`button "Edit Config"`、`button "Quick Launch"`、`button "Switch to light/dark theme"`，所有状态反馈使用 `role="status"` / `role="alert"`。
+  - 配置中心弹窗：`dialog "Edit Homepage Configuration" [modal]`、4 个页签 `tab`、全部表单项及 `Add / Update Service`、`Add Bookmark`、`Apply Appearance`、`Import`、`Export`、`Reset Default`、`Save Config`、`Close Config Editor` 按钮。
+- **总管能调用**：在 [acde.config.jsonc](acde.config.jsonc) 声明并由 `DopameBridge` 通过 `acde:actions` 动态注册 9 个读写闭环工具（注：`acdev 0.1.3` 可正常通过 check/build 但会省略 manifest 中的 `actions`，官方正式评测版本 `acdev 1.2.3` 会完整写入并支持调用）：
+  - `list_services`：读取服务分组、卡片及实时 `siteMonitor` 状态与延迟（`readOnly: true`）。
+  - `list_bookmarks`：读取全部书签分组与条目（`readOnly: true`）。
+  - `search_suggestions`：查询搜索联想建议（`readOnly: true`）。
+  - `get_system_resources`：读取主机 CPU、内存与磁盘用量（`readOnly: true`）。
+  - `add_bookmark` / `remove_bookmark`：向 `bookmarks.yaml` 追加或删除书签并持久化。
+  - `upsert_service` / `remove_service`：向 `services.yaml` 新增/更新或删除服务卡片并持久化。
+  - `update_settings`：更新 `settings.yaml` 的标题、顶栏、毛玻璃、主题与壁纸设置。
+  - 调试示例：
+    ```sh
+    echo '{"includeStatus":true}' | acdev action homepage list_services -
+    echo '{"query":"homepage","providerName":"Bing"}' | acdev action homepage search_suggestions -
+    echo '{"diskTarget":"/"}' | acdev action homepage get_system_resources -
+    echo '{"group":"Tools & Search","name":"Example","href":"https://example.org","abbr":"EX"}' | acdev action homepage add_bookmark -
+    echo '{"group":"Tools & Search","name":"Example"}' | acdev action homepage remove_bookmark -
+    ```
 
 ## AI 工具
-- **Antigravity**（Gemini 模型代理）
+- **Antigravity**（Gemini 模型代理）：上游适配、补丁制作、配置中心与总管闭环实现、实机验收及文档整理。

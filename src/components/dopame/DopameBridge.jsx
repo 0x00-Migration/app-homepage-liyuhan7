@@ -1,6 +1,15 @@
-import * as yaml from "js-yaml";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
+
+import QuickManagePanel from "./QuickManagePanel";
+import {
+  YAML_SNIPPETS,
+  addBookmarkToYaml,
+  removeBookmarkFromYaml,
+  removeServiceFromYaml,
+  updateSettingsInYaml,
+  upsertServiceInYaml,
+} from "./configHelpers";
 
 const CONFIG_FILES = [
   { name: "services.yaml", label: "services.yaml — Services & live widgets" },
@@ -19,6 +28,15 @@ const ASSET_CATEGORIES = [
   { id: "images", label: "Wallpapers (/api/dopame/assets/images/...)" },
 ];
 
+const PROVIDER_NAME_MAP = {
+  bing: "Bing",
+  duckduckgo: "DuckDuckGo",
+  baidu: "Baidu",
+  google: "Google",
+  brave: "Brave",
+  custom: "Custom",
+};
+
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes || 0} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -32,15 +50,6 @@ function sanitizeAssetFilename(rawName) {
     .replace(/[^A-Za-z0-9._-]/g, "");
   return cleaned.replace(/^\.+/, "");
 }
-
-const PROVIDER_NAME_MAP = {
-  bing: "Bing",
-  duckduckgo: "DuckDuckGo",
-  baidu: "Baidu",
-  google: "Google",
-  brave: "Brave",
-  custom: "Custom",
-};
 
 function runtimeImport(specifier) {
   return new Function("s", "return import(s)")(specifier);
@@ -59,11 +68,6 @@ function isExternalHttpUrl(rawUrl) {
   return null;
 }
 
-function deriveAbbr(name) {
-  const cleaned = name.replace(/\s+/g, "").slice(0, 2).toUpperCase();
-  return cleaned || "BM";
-}
-
 function flattenGroupServices(group, results = []) {
   if (Array.isArray(group?.services)) {
     for (const service of group.services) {
@@ -78,11 +82,23 @@ function flattenGroupServices(group, results = []) {
   return results;
 }
 
+function downloadTextFile(filename, content) {
+  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
 export default function DopameBridge() {
   const { mutate } = useSWRConfig();
 
   const [isOpen, setIsOpen] = useState(false);
-  const [activeModalTab, setActiveModalTab] = useState("configs");
+  const [activeModalTab, setActiveModalTab] = useState("quick");
   const [configDir, setConfigDir] = useState("");
   const [assetsDir, setAssetsDir] = useState("");
   const [files, setFiles] = useState({});
@@ -114,6 +130,30 @@ export default function DopameBridge() {
     }
   }, []);
 
+  const refreshDashboardCaches = useCallback(
+    async (allowHashReload = false) => {
+      await fetch("/api/revalidate").catch(() => null);
+      if (!allowHashReload) {
+        try {
+          const hashRes = await fetch("/api/hash");
+          const hashData = await hashRes.json();
+          if (hashData?.hash && typeof window !== "undefined") {
+            localStorage.setItem("hash", hashData.hash);
+          }
+        } catch {
+          // ignore hash sync failures
+        }
+      }
+      await Promise.all([
+        mutate("/api/services"),
+        mutate("/api/bookmarks"),
+        mutate("/api/widgets"),
+        ...(allowHashReload ? [mutate("/api/hash")] : []),
+      ]).catch(() => null);
+    },
+    [mutate],
+  );
+
   const openExternalUrl = useCallback(
     async (rawUrl) => {
       const externalUrl = isExternalHttpUrl(rawUrl);
@@ -139,7 +179,6 @@ export default function DopameBridge() {
           return { ok: true, method: "acde:open", url: externalUrl };
         } catch (err) {
           acdeErrorMessage = err?.message || String(err);
-          // 501 unsupported is expected in single-app `acdev dev` standalone mode; fall through cleanly
         }
       }
 
@@ -156,25 +195,11 @@ export default function DopameBridge() {
           return { ok: true, method: "host-browser", url: externalUrl };
         }
         const reason = data?.error || `HTTP ${res.status}`;
-        showToast(
-          {
-            kind: "error",
-            text: `Could not open ${hostname}: ${reason}`,
-            url: externalUrl,
-          },
-          6000,
-        );
+        showToast({ kind: "error", text: `Could not open ${hostname}: ${reason}`, url: externalUrl }, 6000);
         return { ok: false, error: reason, acdeError: acdeErrorMessage, url: externalUrl };
       } catch (err) {
         const reason = err?.message || acdeErrorMessage || "Unable to open external link";
-        showToast(
-          {
-            kind: "error",
-            text: `Could not open ${hostname}: ${reason}`,
-            url: externalUrl,
-          },
-          6000,
-        );
+        showToast({ kind: "error", text: `Could not open ${hostname}: ${reason}`, url: externalUrl }, 6000);
         return { ok: false, error: reason, acdeError: acdeErrorMessage, url: externalUrl };
       }
     },
@@ -248,9 +273,50 @@ export default function DopameBridge() {
     [files],
   );
 
+  const persistFile = useCallback(
+    async (file, content, successNote, shouldReload = true) => {
+      setSaving(true);
+      setErrorMessage("");
+      setStatusMessage("");
+      try {
+        const response = await fetch("/api/dopame/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ file, content }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data?.error || `HTTP ${response.status}`);
+        }
+        setFiles((prev) => ({ ...prev, [file]: content }));
+        if (file === selectedFile) setEditorContent(content);
+        if (file === ".env") setEnvContent(content);
+        setStatusMessage(successNote || `Saved ${file}.`);
+        await refreshDashboardCaches();
+        if (shouldReload) {
+          setTimeout(() => {
+            window.location.reload();
+          }, 150);
+        }
+        return true;
+      } catch (err) {
+        setErrorMessage(err?.message || `Failed to save ${file}.`);
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [refreshDashboardCaches, selectedFile],
+  );
+
   const handleSaveConfig = useCallback(async () => {
     const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
     const targetContent = activeModalTab === "env" ? envContent : editorContent;
+    await persistFile(targetFile, targetContent, `Saved ${targetFile}. Reloading dashboard...`, true);
+  }, [activeModalTab, editorContent, envContent, persistFile, selectedFile]);
+
+  const handleResetFile = useCallback(async () => {
+    const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
     setSaving(true);
     setErrorMessage("");
     setStatusMessage("");
@@ -258,30 +324,59 @@ export default function DopameBridge() {
       const response = await fetch("/api/dopame/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ file: targetFile, content: targetContent }),
+        body: JSON.stringify({ file: targetFile, action: "reset" }),
       });
       const data = await response.json();
       if (!response.ok) {
         throw new Error(data?.error || `HTTP ${response.status}`);
       }
-      setFiles((prev) => ({ ...prev, [targetFile]: targetContent }));
-      setStatusMessage(`Saved ${targetFile}. Reloading dashboard...`);
-      await fetch("/api/revalidate").catch(() => null);
-      await Promise.all([
-        mutate("/api/services"),
-        mutate("/api/bookmarks"),
-        mutate("/api/widgets"),
-        mutate("/api/hash"),
-      ]).catch(() => null);
+      const nextContent = data.content ?? "";
+      setFiles((prev) => ({ ...prev, [targetFile]: nextContent }));
+      if (targetFile === ".env") {
+        setEnvContent(nextContent);
+      } else {
+        setEditorContent(nextContent);
+      }
+      setStatusMessage(`Restored default ${targetFile}. Reloading dashboard...`);
+      await refreshDashboardCaches();
       setTimeout(() => {
         window.location.reload();
-      }, 150);
+      }, 200);
     } catch (err) {
-      setErrorMessage(err?.message || "Failed to save configuration.");
+      setErrorMessage(err?.message || `Failed to reset ${targetFile}.`);
     } finally {
       setSaving(false);
     }
-  }, [activeModalTab, editorContent, envContent, mutate, selectedFile]);
+  }, [activeModalTab, refreshDashboardCaches, selectedFile]);
+
+  const handleImportFile = useCallback(
+    async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      setErrorMessage("");
+      setStatusMessage("");
+      try {
+        const text = await file.text();
+        if (activeModalTab === "env") {
+          setEnvContent(text);
+        } else {
+          setEditorContent(text);
+        }
+        setStatusMessage(`Imported "${file.name}" into editor. Click Save to apply.`);
+      } catch (err) {
+        setErrorMessage(err?.message || "Failed to read imported file.");
+      }
+    },
+    [activeModalTab],
+  );
+
+  const handleExportFile = useCallback(() => {
+    const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
+    const targetContent = activeModalTab === "env" ? envContent : editorContent;
+    downloadTextFile(targetFile, targetContent);
+    setStatusMessage(`Exported ${targetFile}.`);
+  }, [activeModalTab, editorContent, envContent, selectedFile]);
 
   const handleUploadAsset = useCallback(
     async (event) => {
@@ -351,6 +446,18 @@ export default function DopameBridge() {
       }
     },
     [loadAssets],
+  );
+
+  const handleSetWallpaper = useCallback(
+    async (assetUrl) => {
+      const res = updateSettingsInYaml(files["settings.yaml"] || "", { backgroundImage: assetUrl });
+      if (res.error) {
+        setErrorMessage(res.error);
+        return;
+      }
+      await persistFile("settings.yaml", res.yaml, `Applied wallpaper ${assetUrl}. Reloading dashboard...`, true);
+    },
+    [files, persistFile],
   );
 
   useEffect(() => {
@@ -430,6 +537,29 @@ export default function DopameBridge() {
   useEffect(() => {
     let active = true;
     const unsubscribers = [];
+
+    const readConfigMap = async () => {
+      const configRes = await fetch("/api/dopame/config");
+      const configData = await configRes.json();
+      if (!configRes.ok) {
+        throw new Error(configData?.error || `Failed to read config (HTTP ${configRes.status})`);
+      }
+      return configData;
+    };
+
+    const writeConfigFile = async (file, content) => {
+      const saveRes = await fetch("/api/dopame/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file, content }),
+      });
+      const saveData = await saveRes.json();
+      if (!saveRes.ok) {
+        throw new Error(saveData?.error || `Failed to persist ${file} (HTTP ${saveRes.status})`);
+      }
+      await refreshDashboardCaches();
+      return saveData;
+    };
 
     (async () => {
       try {
@@ -548,11 +678,7 @@ export default function DopameBridge() {
           const suggestions = Array.isArray(payload) && Array.isArray(payload[1]) ? payload[1] : [];
           return {
             ok: true,
-            output: {
-              query,
-              providerName,
-              suggestions,
-            },
+            output: { query, providerName, suggestions },
           };
         });
 
@@ -592,97 +718,91 @@ export default function DopameBridge() {
         });
 
         register("add_bookmark", async (args) => {
-          const name = typeof args?.name === "string" ? args.name.trim() : "";
-          const rawHref = typeof args?.href === "string" ? args.href.trim() : "";
-          const groupName =
-            typeof args?.group === "string" && args.group.trim() ? args.group.trim() : "Community & Docs";
-          const abbr =
-            typeof args?.abbr === "string" && args.abbr.trim() ? args.abbr.trim() : deriveAbbr(name);
-          const description = typeof args?.description === "string" ? args.description.trim() : "";
-
-          if (!name) {
-            return { error: { code: "invalid_args", message: "name must be a non-empty string" } };
+          const configData = await readConfigMap();
+          const result = addBookmarkToYaml(configData?.files?.["bookmarks.yaml"] || "", args);
+          if (result.error) {
+            return { error: { code: "invalid_args", message: result.error } };
           }
-
-          let parsedHref;
-          try {
-            parsedHref = new URL(rawHref);
-            if (parsedHref.protocol !== "http:" && parsedHref.protocol !== "https:") {
-              throw new Error("Unsupported protocol");
-            }
-          } catch {
-            return { error: { code: "invalid_args", message: "href must be a valid http or https URL" } };
-          }
-
-          const configRes = await fetch("/api/dopame/config");
-          const configData = await configRes.json();
-          if (!configRes.ok) {
-            return {
-              error: {
-                code: "config_read_failed",
-                message: configData?.error || `Failed to read config (HTTP ${configRes.status})`,
-              },
-            };
-          }
-
-          const existingYaml = configData?.files?.["bookmarks.yaml"] || "";
-          let parsed = [];
-          if (existingYaml.trim()) {
-            const loaded = yaml.load(existingYaml);
-            if (Array.isArray(loaded)) {
-              parsed = loaded;
-            }
-          }
-
-          const bookmarkEntry = {
-            abbr,
-            href: parsedHref.toString(),
-          };
-          if (description) {
-            bookmarkEntry.description = description;
-          }
-
-          let groupObj = parsed.find((item) => item && typeof item === "object" && Object.hasOwn(item, groupName));
-          if (!groupObj) {
-            groupObj = { [groupName]: [] };
-            parsed.push(groupObj);
-          }
-          if (!Array.isArray(groupObj[groupName])) {
-            groupObj[groupName] = [];
-          }
-
-          groupObj[groupName].push({
-            [name]: [bookmarkEntry],
-          });
-
-          const updatedYaml = `---\n${yaml.dump(parsed, { lineWidth: 120, noRefs: true })}`;
-
-          const saveRes = await fetch("/api/dopame/config", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ file: "bookmarks.yaml", content: updatedYaml }),
-          });
-          const saveData = await saveRes.json();
-          if (!saveRes.ok) {
-            return {
-              error: {
-                code: "config_write_failed",
-                message: saveData?.error || `Failed to persist bookmarks.yaml (HTTP ${saveRes.status})`,
-              },
-            };
-          }
-
-          await fetch("/api/revalidate").catch(() => null);
-          await mutate("/api/bookmarks").catch(() => null);
-
+          const saveData = await writeConfigFile("bookmarks.yaml", result.yaml);
           return {
             ok: true,
             output: {
-              group: groupName,
-              name,
-              href: parsedHref.toString(),
-              abbr,
-              ...(description ? { description } : {}),
+              group: result.group,
+              ...result.bookmark,
+              configDir: saveData?.configDir || configData?.configDir || null,
+              persisted: true,
+            },
+          };
+        });
+
+        register("remove_bookmark", async (args) => {
+          const configData = await readConfigMap();
+          const result = removeBookmarkFromYaml(configData?.files?.["bookmarks.yaml"] || "", args);
+          if (result.error) {
+            return { error: { code: "not_found", message: result.error } };
+          }
+          const saveData = await writeConfigFile("bookmarks.yaml", result.yaml);
+          return {
+            ok: true,
+            output: {
+              name: args.name,
+              ...(args.group ? { group: args.group } : {}),
+              removedCount: result.removedCount,
+              configDir: saveData?.configDir || configData?.configDir || null,
+              persisted: true,
+            },
+          };
+        });
+
+        register("upsert_service", async (args) => {
+          const configData = await readConfigMap();
+          const result = upsertServiceInYaml(configData?.files?.["services.yaml"] || "", args);
+          if (result.error) {
+            return { error: { code: "invalid_args", message: result.error } };
+          }
+          const saveData = await writeConfigFile("services.yaml", result.yaml);
+          return {
+            ok: true,
+            output: {
+              group: result.group,
+              service: result.service,
+              updated: result.updated,
+              configDir: saveData?.configDir || configData?.configDir || null,
+              persisted: true,
+            },
+          };
+        });
+
+        register("remove_service", async (args) => {
+          const configData = await readConfigMap();
+          const result = removeServiceFromYaml(configData?.files?.["services.yaml"] || "", args);
+          if (result.error) {
+            return { error: { code: "not_found", message: result.error } };
+          }
+          const saveData = await writeConfigFile("services.yaml", result.yaml);
+          return {
+            ok: true,
+            output: {
+              name: args.name,
+              ...(args.group ? { group: args.group } : {}),
+              removedCount: result.removedCount,
+              configDir: saveData?.configDir || configData?.configDir || null,
+              persisted: true,
+            },
+          };
+        });
+
+        register("update_settings", async (args) => {
+          const configData = await readConfigMap();
+          const result = updateSettingsInYaml(configData?.files?.["settings.yaml"] || "", args);
+          if (result.error) {
+            return { error: { code: "invalid_args", message: result.error } };
+          }
+          const saveData = await writeConfigFile("settings.yaml", result.yaml);
+          return {
+            ok: true,
+            output: {
+              applied: result.applied,
               configDir: saveData?.configDir || configData?.configDir || null,
               persisted: true,
             },
@@ -703,7 +823,9 @@ export default function DopameBridge() {
         }
       }
     };
-  }, [mutate]);
+  }, [refreshDashboardCaches]);
+
+  const currentSnippets = YAML_SNIPPETS[selectedFile] || [];
 
   return (
     <>
@@ -798,9 +920,10 @@ export default function DopameBridge() {
             <div
               role="tablist"
               aria-label="Configuration sections"
-              className="flex items-center gap-1 px-4 pt-3 border-b border-theme-200 dark:border-white/10"
+              className="flex flex-wrap items-center gap-1 px-4 pt-3 border-b border-theme-200 dark:border-white/10"
             >
               {[
+                { id: "quick", label: "Quick Manage" },
                 { id: "configs", label: "Config Files (9)" },
                 { id: "env", label: "Variables (.env)" },
                 { id: "assets", label: "Assets (Icons & Wallpapers)" },
@@ -827,26 +950,98 @@ export default function DopameBridge() {
             </div>
 
             <div className="p-4 flex flex-col gap-3 overflow-y-auto">
+              {activeModalTab === "quick" && (
+                <QuickManagePanel
+                  files={files}
+                  assets={assets}
+                  busy={loading || saving}
+                  onError={(msg) => {
+                    setStatusMessage("");
+                    setErrorMessage(msg);
+                  }}
+                  onSaveYaml={(file, content, note) =>
+                    persistFile(
+                      file,
+                      content,
+                      `${note}.${file === "settings.yaml" ? " Reloading dashboard..." : " Dashboard updated."}`,
+                      file === "settings.yaml",
+                    )
+                  }
+                />
+              )}
+
               {activeModalTab === "configs" && (
                 <>
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    <label htmlFor="dopame-config-file" className="text-xs font-medium shrink-0">
-                      Configuration File
-                    </label>
-                    <select
-                      id="dopame-config-file"
-                      aria-label="Configuration File"
-                      value={selectedFile}
-                      onChange={handleSelectFile}
-                      disabled={loading || saving}
-                      className="rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100"
-                    >
-                      {CONFIG_FILES.map((file) => (
-                        <option key={file.name} value={file.name}>
-                          {file.label}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label htmlFor="dopame-config-file" className="text-xs font-medium shrink-0">
+                        Configuration File
+                      </label>
+                      <select
+                        id="dopame-config-file"
+                        aria-label="Configuration File"
+                        value={selectedFile}
+                        onChange={handleSelectFile}
+                        disabled={loading || saving}
+                        className="rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100"
+                      >
+                        {CONFIG_FILES.map((file) => (
+                          <option key={file.name} value={file.name}>
+                            {file.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {currentSnippets.length > 0 && (
+                        <select
+                          aria-label="Insert Preset Snippet"
+                          value=""
+                          onChange={(e) => {
+                            const idx = Number(e.target.value);
+                            if (Number.isInteger(idx) && currentSnippets[idx]) {
+                              setEditorContent((prev) => `${prev.trimEnd()}\n${currentSnippets[idx].snippet.trimStart()}`);
+                              setStatusMessage(`Inserted "${currentSnippets[idx].label}" snippet.`);
+                            }
+                          }}
+                          disabled={loading || saving}
+                          className="rounded-md border border-sky-400/40 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 cursor-pointer"
+                        >
+                          <option value="">+ Insert Preset...</option>
+                          {currentSnippets.map((item, index) => (
+                            <option key={item.label} value={index}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <label className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer">
+                        Import
+                        <input
+                          type="file"
+                          accept=".yaml,.yml,.css,.js,.txt"
+                          onChange={handleImportFile}
+                          className="sr-only"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleExportFile}
+                        disabled={loading || saving}
+                        className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
+                      >
+                        Export
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResetFile}
+                        disabled={loading || saving}
+                        className="rounded-md px-2 py-1 text-[11px] font-medium border border-amber-400/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 cursor-pointer"
+                      >
+                        Reset Default
+                      </button>
+                    </div>
                   </div>
 
                   <div className="flex flex-col gap-1">
@@ -858,7 +1053,7 @@ export default function DopameBridge() {
                       aria-label="YAML Content"
                       value={editorContent}
                       onChange={(e) => setEditorContent(e.target.value)}
-                      rows={16}
+                      rows={15}
                       spellCheck={false}
                       disabled={loading || saving}
                       className="w-full rounded-md border border-theme-300 dark:border-white/15 bg-theme-50 dark:bg-slate-950 p-3 font-mono text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
@@ -869,11 +1064,31 @@ export default function DopameBridge() {
 
               {activeModalTab === "env" && (
                 <div className="flex flex-col gap-2">
-                  <p className="text-xs text-theme-600 dark:text-theme-400">
-                    Define <code className="font-mono">HOMEPAGE_VAR_*</code> variables below and reference them in any
-                    YAML file via <code className="font-mono">{"{{HOMEPAGE_VAR_*}}"}</code>. Stored locally in{" "}
-                    <code className="font-mono">ACDE_APP_DATA/config/.env</code>.
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-theme-600 dark:text-theme-400">
+                      Define <code className="font-mono">HOMEPAGE_VAR_*</code> variables or{" "}
+                      <code className="font-mono">HTTPS_PROXY</code> here. Stored in{" "}
+                      <code className="font-mono">ACDE_APP_DATA/config/.env</code>.
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleExportFile}
+                        disabled={loading || saving}
+                        className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
+                      >
+                        Export
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResetFile}
+                        disabled={loading || saving}
+                        className="rounded-md px-2 py-1 text-[11px] font-medium border border-amber-400/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 cursor-pointer"
+                      >
+                        Reset Default
+                      </button>
+                    </div>
+                  </div>
                   <label htmlFor="dopame-env-content" className="text-xs font-medium">
                     Environment Variables (.env)
                   </label>
@@ -882,7 +1097,7 @@ export default function DopameBridge() {
                     aria-label="Environment Variables"
                     value={envContent}
                     onChange={(e) => setEnvContent(e.target.value)}
-                    rows={15}
+                    rows={14}
                     spellCheck={false}
                     disabled={loading || saving}
                     className="w-full rounded-md border border-theme-300 dark:border-white/15 bg-theme-50 dark:bg-slate-950 p-3 font-mono text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
@@ -956,6 +1171,15 @@ export default function DopameBridge() {
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {asset.category === "images" && (
+                              <button
+                                type="button"
+                                onClick={() => handleSetWallpaper(asset.url)}
+                                className="rounded px-2 py-1 text-[11px] font-medium border border-sky-400/40 text-sky-600 dark:text-sky-300 hover:bg-sky-500/15 cursor-pointer"
+                              >
+                                Set Wallpaper
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -1015,9 +1239,9 @@ export default function DopameBridge() {
                 disabled={saving || uploadingAsset}
                 className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
-                Cancel
+                {activeModalTab === "quick" ? "Done" : "Cancel"}
               </button>
-              {activeModalTab !== "assets" && (
+              {(activeModalTab === "configs" || activeModalTab === "env") && (
                 <button
                   type="button"
                   onClick={handleSaveConfig}

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 
 import { withAllowedHost } from "utils/auth";
-import checkAndCopyConfig, { ASSETS_DIR, CONF_DIR, invalidateEnvCache } from "utils/config/config";
+import checkAndCopyConfig, { ASSETS_DIR, CONF_DIR, invalidateEnvCache, resetConfigToDefault } from "utils/config/config";
 import { invalidateDashboardData } from "utils/config/dashboard";
 import { loadYaml } from "utils/config/yaml";
 
@@ -60,12 +60,24 @@ async function handler(req, res) {
   }
 
   if (req.method === "POST") {
-    const { file, content } = req.body || {};
+    const { file, content, action } = req.body || {};
 
     if (typeof file !== "string" || !ALLOWED_FILES.includes(file)) {
       return res.status(400).json({
         error: `Invalid config file. Allowed files: ${ALLOWED_FILES.join(", ")}`,
       });
+    }
+
+    if (action === "reset") {
+      try {
+        const restoredContent = resetConfigToDefault(file);
+        invalidateDashboardData();
+        return res.status(200).json({ ok: true, file, content: restoredContent, configDir: CONF_DIR });
+      } catch (error) {
+        return res.status(500).json({
+          error: error?.message || "Failed to reset configuration file.",
+        });
+      }
     }
 
     if (typeof content !== "string") {
@@ -79,8 +91,13 @@ async function handler(req, res) {
       try {
         parsed = loadYaml(content);
       } catch (error) {
+        const line = typeof error?.mark?.line === "number" ? error.mark.line + 1 : null;
+        const column = typeof error?.mark?.column === "number" ? error.mark.column + 1 : null;
+        const loc = line ? ` (Line ${line}${column ? `, Col ${column}` : ""})` : "";
         return res.status(400).json({
-          error: `Invalid YAML syntax: ${error?.message || "parse error"}`,
+          error: `Invalid YAML syntax${loc}: ${error?.reason || error?.message || "parse error"}`,
+          line,
+          column,
         });
       }
 

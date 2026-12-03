@@ -111,6 +111,154 @@
       "annotations": {
         "destructive": false
       }
+    },
+    {
+      "name": "remove_bookmark",
+      "description": "Remove a bookmark entry by name (optionally scoped to a group) from bookmarks.yaml.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display name of the bookmark to remove."
+          },
+          "group": {
+            "type": "string",
+            "description": "Optional bookmark group name to narrow deletion."
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "destructive": true
+      }
+    },
+    {
+      "name": "upsert_service",
+      "description": "Create or update a service card (including optional siteMonitor or live widget config) in services.yaml and persist it to disk.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "description": "Target service group name (default Dopame & Docs)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name of the service card."
+          },
+          "href": {
+            "type": "string",
+            "description": "Optional HTTP or HTTPS service URL."
+          },
+          "description": {
+            "type": "string",
+            "description": "Optional short description of the service."
+          },
+          "icon": {
+            "type": "string",
+            "description": "Optional icon path (/icons/..., /api/dopame/assets/icons/...) or Homepage icon name."
+          },
+          "siteMonitor": {
+            "type": "string",
+            "description": "Optional HTTP/HTTPS URL to probe for live latency status badge."
+          },
+          "ping": {
+            "type": "string",
+            "description": "Optional host or URL for ICMP ping badge."
+          },
+          "server": {
+            "type": "string",
+            "description": "Optional Docker server name from docker.yaml."
+          },
+          "container": {
+            "type": "string",
+            "description": "Optional Docker container name for live status."
+          },
+          "widget": {
+            "type": "object",
+            "description": "Optional Homepage service widget configuration object (must include type).",
+            "additionalProperties": true
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "destructive": false
+      }
+    },
+    {
+      "name": "remove_service",
+      "description": "Remove a service card by name (optionally scoped to a group) from services.yaml.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display name of the service to remove."
+          },
+          "group": {
+            "type": "string",
+            "description": "Optional service group name to narrow deletion."
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "destructive": true
+      }
+    },
+    {
+      "name": "update_settings",
+      "description": "Update dashboard appearance and behavior settings in settings.yaml (title, headerStyle, cardBlur, blockStyle, theme, color, backgroundImage, hideVersion).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Browser and app title."
+          },
+          "headerStyle": {
+            "type": "string",
+            "enum": ["boxedWidgets", "boxed", "underlined", "clean"],
+            "description": "Top information bar header style."
+          },
+          "cardBlur": {
+            "type": "string",
+            "enum": ["", "sm", "md", "lg", "xl"],
+            "description": "Frosted-glass blur strength on cards."
+          },
+          "blockStyle": {
+            "type": "string",
+            "enum": ["default", "refined"],
+            "description": "Metric block typography style."
+          },
+          "theme": {
+            "type": "string",
+            "enum": ["", "dark", "light"],
+            "description": "Lock dark/light theme, or pass empty string to unlock footer toggle."
+          },
+          "color": {
+            "type": "string",
+            "description": "Lock palette color (e.g. slate, indigo), or pass empty string to unlock footer palette picker."
+          },
+          "backgroundImage": {
+            "type": "string",
+            "description": "Wallpaper image URL (e.g. /images/backdrop.jpg or /api/dopame/assets/images/...)."
+          },
+          "hideVersion": {
+            "type": "boolean",
+            "description": "Whether to hide the Homepage version footer."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "destructive": false
+      }
     }
   ]
 }
