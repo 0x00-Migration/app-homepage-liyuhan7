@@ -3,6 +3,30 @@
 # https://gethomepage.dev/configs/settings/
 
 title: Homepage
+theme: dark
+color: slate
+headerStyle: boxedWidgets
+cardBlur: md
+hideVersion: true
+background:
+  image: /images/backdrop.jpg
+  blur: sm
+  saturate: 70
+  brightness: 55
+  opacity: 65
+layout:
+  Dopame Ecosystem:
+    style: row
+    columns: 3
+  Developer & Web:
+    style: row
+    columns: 3
+  Community & Docs:
+    style: row
+    columns: 3
+  Tools & Search:
+    style: row
+    columns: 3
 
 providers:
   openweathermap: openweathermapapikey

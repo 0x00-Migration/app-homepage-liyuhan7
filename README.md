@@ -1,134 +1,67 @@
 # Homepage for Dopame OS
 
-将开源应用仪表盘 [gethomepage/homepage](https://github.com/gethomepage/homepage) 迁移至 **Dopame OS** 的完整独立应用包（Next.js standalone 框架模式），开箱即用，支持应用内 YAML 可视化配置编辑、持久化存储、语义化无障碍操作与总管 Agent 工具调用。
+## 原项目
+- 地址：<https://github.com/gethomepage/homepage>
+- 版本：`v2.9.1`（`ba7db55cb5ce0d5999d1a0d85b8b153dfd927d54`）
+- 许可证：`GPL-3.0`（见根目录 `LICENSE`）
 
----
+## 改了什么
+相对上游 `gethomepage/homepage v2.9.1` 的全部源码改动如下（对应 [`patches/`](./patches/)）：
 
-## 原项目信息
+- **Dopame 运行环境与持久化适配**（[`0001-dopame-host-and-config-dir.patch`](./patches/0001-dopame-host-and-config-dir.patch)）：
+  - `src/utils/auth.js`：放行 `acde.local`、`localhost`、`127.0.0.1`、`[::1]`（兼容端口与 `HOMEPAGE_ALLOWED_HOSTS`），使页面在 Dopame 同源 `http://acde.local` 下可直接访问。
+  - `next.config.js`：`outputFileTracingIncludes` 追加 `./src/skeleton/**`，让 standalone 打包产物包含默认骨架文件。
+  - `src/utils/config/config.js`：`CONF_DIR` 优先读取 `HOMEPAGE_CONFIG_DIR`，其次 `ACDE_APP_DATA/config`；`checkAndCopyConfig` 多路径定位骨架文件并提供内置默认 YAML 回退，避免运行时工作目录切换到应用数据目录后找不到骨架文件。
+  - `src/widgets/calendar/component.jsx`：将日历集成的动态路径导入改为显式静态映射表，使 Next.js 16.5 Turbopack 生产构建不会将同目录 `*.test.jsx` 卷入产物。
+  - `package.json`、`src/utils/noop-cpu-features/*`：移除 `only-allow pnpm` 限制，加入 `@acde/api` 与 `acde:*` 脚本；通过 `overrides` 将 `dockerode > docker-modem > ssh2` 的可选 V8 NAN 原生插件 `cpu-features` 替换为纯 JS 空实现，以满足 Dopame / Bun 运行时要求。
+- **开箱即用默认配置与离线视觉资源**（[`0002-default-skeleton-configs.patch`](./patches/0002-default-skeleton-configs.patch)，另含 `public/images/backdrop.jpg`）：
+  - `src/skeleton/*.yaml` 与 `public/icons/*.svg`：预置暗色毛玻璃主题（`theme: dark`、`cardBlur: md`、本地暗色壁纸 `/images/backdrop.jpg`）、6 张带本地彩色 SVG 图标与 `siteMonitor` 的服务卡片、6 条书签、资源监控、时钟与 Bing 搜索默认配置。
+- **磁盘查询与搜索组件适配**（[`0003-resources-disk-fallback.patch`](./patches/0003-resources-disk-fallback.patch)）：
+  - `src/pages/api/widgets/resources.js`：当磁盘监控请求 `/` 未命中精确挂载点时回退至首个磁盘设备 `fsSize[0]`，不影响 Linux `/` 精确匹配。
+  - `src/pages/api/search/searchSuggestion.js`：将搜索联想请求升级为标准浏览器 UA，百度联想地址使用 `https://`，确保 Bing 与百度联想接口稳定返回结果。
+  - `src/components/widgets/search/search.jsx`：改为原生 `<ContainerForm callback={handleSubmit}>` 结构，支持防抖联想下拉、显式搜索提交按钮、方向键/回车/点击建议提交以及搜索引擎下拉切换。
+- **Dopame 系统能力桥接、内置配置编辑与语义增强**（[`0004-dopame-bridge-and-config-editor.patch`](./patches/0004-dopame-bridge-and-config-editor.patch)）：
+  - `src/pages/api/dopame/config.js`：新增受 `withAllowedHost` 保护的白名单配置接口，支持读写 4 份 YAML、语法与分组结构校验及写入后失效服务端 SSR 缓存。
+  - `src/pages/api/dopame/open.js`：新增受 `withAllowedHost` 保护的外链打开接口（仅允许 `http/https`，`shell: false` 呼起系统默认浏览器），在单应用独立模式下 `acde:open` 不可用时作为降级通路。
+  - `src/components/dopame/DopameBridge.jsx`、`src/pages/_app.jsx`：纯客户端动态加载 `acde:open` 与 `acde:actions`；拦截外部链接点击与 `window.open`（优先 `acde:open`，回退 `/api/dopame/open` 并给出 Toast 反馈）；注册 5 个总管 action 处理器；提供页内 `Edit Config` 配置编辑弹窗。
+  - `src/components/toggles/theme.jsx`：为主题切换图标包裹语义 `<button>` 与 `aria-label`/`aria-pressed`。
+- **Dopame 应用配置**：新增 [`acde.config.jsonc`](./acde.config.jsonc)（`id: "homepage"`、`framework: "next"`、`size: [1280, 800]`、`capabilities: { openFiles: true }` 与 5 个 `actions`）及 `bun.lock`。
 
-- **上游仓库**：<https://github.com/gethomepage/homepage>
-- **上游版本 / Tag**：`v2.9.1`（commit `ba7db55cb5ce0d5999d1a0d85b8b153dfd927d54`）
-- **开源协议**：`GPL-3.0`（保留根目录原始 `LICENSE`）
-- **应用 ID / 类型**：`homepage`（`type: "app"`，`framework: "next"`，默认窗口 `1280×800`）
-- **外部依赖服务**：**无外部服务依赖**。运行在 Dopame OS 内置 Next.js standalone 后端中，无需 Docker、数据库或外部守护进程；卡片健康监测（`siteMonitor`）与搜索联想（Bing OpenSearch）使用标准外网 HTTPS 请求，若在离线环境下页面与系统资源监控仍可正常运行。
+## 服务
+- **随包带的**：Next.js standalone 后端（`.acde/backend/server.js`，Next.js `16.5.0`），由 `acdev` 托管，端口 `3000`；Linux / Dopame OS 经 `AF_UNIX`（`$ACDE_APP_SOCKETS/3000.sock`）通信，Windows 经私有管道（`ACDE_APP_CHANNEL=fd`）通信，不监听宿主机 TCP 端口。
+- **现场安装的**：无。
 
----
+## 核心功能怎么验
+1. **服务分组与卡片**：运行 `acdev dev` → 显示 `Dopame Ecosystem` 与 `Developer & Web` 两组共 6 张带本地图标的暗色毛玻璃卡片；点击分组标题可折叠/展开，点击卡片在默认浏览器打开目标页并弹出 Toast。
+2. **书签分组与跳转**：查看 `Community & Docs` 与 `Tools & Search` 两组共 6 条书签，点击任意条目 → 在默认浏览器打开对应链接并弹出 Toast。
+3. **搜索与实时联想**：在顶部搜索框（默认 `Bing`）输入 `dopame` → 弹出实时联想列表；按 `Enter`、点击联想项或点击提交按钮均打开搜索结果页；点击右侧引擎按钮可切换 `Bing` / `Baidu` / `DuckDuckGo` / `Google`。
+4. **`siteMonitor` 延迟监控**：查看 6 张服务卡片右上角 → 均显示绿色毫秒级响应时间（`ms`）。
+5. **主机资源与时钟**：查看顶栏左侧与中间 → 实时显示 CPU、内存、磁盘用量与当前日期时间。
+6. **持久化与稳定性**：在 `Edit Config` 中新增一条书签并点击 `Save Config` → 刷新后出现；执行 `acdev stop` 退出后重新 `acdev dev` → 新增书签仍存在；`acdev console --level errors` 与 `acdev network --failed` 均为空。
 
-## 迁移改动清单与补丁说明
+## 新功能
+- **应用内 YAML 配置编辑器（`Edit Config`）**：在窗口内查看、校验、修改并持久化 `services.yaml`、`bookmarks.yaml`、`widgets.yaml`、`settings.yaml`（存储于 `ACDE_APP_DATA/config`）。
+  - 验证：点击左下角 `Edit Config` → 切换文件下拉框可浏览 4 份配置 → 输入非法 YAML 点击 `Save Config` 应在弹窗内联报错且不破坏原文件 → 输入合法修改并保存后自动刷新生效，重启不丢失。
 
-全部相对上游 `v2.9.1` 的源码改动均已整理为标准 unified diff 存放在 [`patches/`](./patches/) 目录中：
-
-| 补丁文件 | 涉及文件 | 改动目的 |
-| --- | --- | --- |
-| [`0001-dopame-host-and-config-dir.patch`](./patches/0001-dopame-host-and-config-dir.patch) | `src/utils/auth.js`<br>`next.config.js`<br>`src/utils/config/config.js`<br>`src/widgets/calendar/component.jsx`<br>`package.json`<br>`src/utils/noop-cpu-features/*` | 1. `isAllowedHost` 默认放行 `acde.local`、`localhost`、`127.0.0.1`、`[::1]`（兼容端口与 `HOMEPAGE_ALLOWED_HOSTS`）。<br>2. `next.config.js` 在 `outputFileTracingIncludes["/**"]` 追加 `./src/skeleton/**`，确保 standalone 产物包含骨架目录。<br>3. `CONF_DIR` 优先读取 `HOMEPAGE_CONFIG_DIR`，其次 `ACDE_APP_DATA/config`，使配置持久化在 Dopame 应用数据目录；`checkAndCopyConfig` 多路径探测骨架文件并提供内置默认 YAML 回退，避免干净环境 `process.cwd()` 变化触发 `ENOENT`。<br>4. 将 `calendar/component.jsx` 的 `webpackExclude` 动态模板导入改为静态映射表，解决 Next.js 16.5 Turbopack 将 `*.test.jsx` 误打包进生产产物的问题。<br>5. 移除 `only-allow pnpm` 钩子，添加 `@acde/api` 与 `acde:*` 脚本；通过 `overrides` 将 `dockerode > docker-modem > ssh2` 的可选 V8 NAN 原生插件 `cpu-features` 替换为纯 JS 空实现（`ssh2` 本身对其 `try/catch` 可选降级），以通过 `acdev check --platform linux` 的 Bun 原生插件检查。 |
-| [`0002-default-skeleton-configs.patch`](./patches/0002-default-skeleton-configs.patch) | `src/skeleton/services.yaml`<br>`src/skeleton/bookmarks.yaml`<br>`src/skeleton/widgets.yaml`<br>`src/skeleton/settings.yaml` | 提供开箱即用的默认骨架配置：2 组带 `siteMonitor` 的服务（`Dopame Ecosystem`、`Developer Services`）、2 组可点击书签（`Community & Docs`、`Tools & Search`）、系统资源监控（CPU/内存/磁盘 `/`）与开启 `showSearchSuggestions: true` 且 `bing` 置顶的搜索组件，保持默认延迟样式以显示 `ms` 数值。 |
-| [`0003-resources-disk-fallback.patch`](./patches/0003-resources-disk-fallback.patch) | `src/pages/api/widgets/resources.js`<br>`src/pages/api/search/searchSuggestion.js`<br>`src/components/widgets/search/search.jsx` | 1. 当磁盘监控请求 `target="/"` 且未命中精确挂载点时（如 Windows 开发机盘符 `C:`），回退至 `fsSize[0]`，不影响 Linux `/` 精确匹配。<br>2. 升级 `/api/search/searchSuggestion` 的 User-Agent 为标准浏览器 UA，修复 Bing `osjson.aspx` 对裸 `Mozilla/5.0` 返回 `204 No Content` 的问题；将百度联想地址升级为 `https://` 避免重定向协议报错。 |
-| [`0004-dopame-bridge-and-config-editor.patch`](./patches/0004-dopame-bridge-and-config-editor.patch) | `src/pages/api/dopame/config.js`<br>`src/components/dopame/DopameBridge.jsx`<br>`src/pages/_app.jsx`<br>`src/components/toggles/theme.jsx` | 1. 新增受 `withAllowedHost` 保护的白名单配置接口 `/api/dopame/config`（支持 `services.yaml`、`bookmarks.yaml`、`widgets.yaml`、`settings.yaml` 的读取、YAML 语法与分组结构校验、持久化写入及 SSR 缓存失效）。<br>2. 新增纯客户端组件 `DopameBridge`（经 `next/dynamic(..., { ssr: false })` 挂载，运行时动态加载 `acde:open` 与 `acde:actions`）：拦截外部 `http/https` 链接与 `window.open` 转交 `acde:open` 打开；注册全部 5 个总管 action 处理器；提供页内无障碍 YAML 配置编辑器弹窗。<br>3. 为页脚主题切换图标包裹原生语义 `<button>` 与 `aria-label`/`aria-pressed`，使总管与键盘用户可直接识别操作。 |
-
-另外，[`acde.config.jsonc`](./acde.config.jsonc) 配置了 `"type": "app"`、`"id": "homepage"`、`"label": "Homepage"`、`"framework": "next"`、`"size": [1280, 800]`、`"icon": "public/apple-touch-icon.png"`、`"capabilities": { "openFiles": true }` 及 5 个声明式 `actions`（省略 `entry`，由 `acdev` 自动映射至 `/app/homepage/`）。
-
----
-
-## 5 条核心功能验收清单
-
-已在本地使用 `acdev 1.2.3` + Node.js `v24.14.0` 运行 `acdev dev --headless` 完成**两轮完整验收**与**完全重启持久化测试**（全程 `acdev console --level errors` 为 0 错误、`acdev network --failed` 为 0 失败请求）：
-
-1. **服务分组与卡片展示**
-   - **验证步骤**：启动应用后运行 `acdev inspect` 与 `acdev network`。
-   - **预期与实测结果**：页面正常展示 `Dopame Ecosystem`（`0x00 Community`、`Dopame Docs`）与 `Developer Services`（`Bing`、`GitHub`）两个服务分组及全部卡片描述与链接，`/api/services` 返回 HTTP 200。
-2. **书签分组展示与外链点击**
-   - **验证步骤**：查看页面下方书签区域，并通过 `DopameBridge` 校验外部链接拦截。
-   - **预期与实测结果**：展示 `Community & Docs`（`00 0x00 Community`、`DD Dopame Docs`）与 `Tools & Search`（`GH GitHub`、`BG Bing`），外链点击由 `acde:open` (`{ kind: 'open-link', url }`) 交由 Dopame OS 默认浏览器打开，`/api/bookmarks` 返回 HTTP 200。
-3. **搜索框输入与实时联想建议**
-   - **验证步骤**：在搜索框（`combobox "Search…"`，默认引擎 `Bing`）输入 `"github"` 与 `"homepage"`，检查下拉选项与网络请求。
-   - **预期与实测结果**：触发 `GET /api/search/searchSuggestion?query=...&providerName=Bing` 返回 HTTP 200（322 B / 391 B），下拉列表成功渲染 4 条实时联想选项（如 `github官网`、`github`、`github加速`、`github下载加速`）。
-4. **服务卡片 `siteMonitor` 实时状态与毫秒延迟**
-   - **验证步骤**：检查卡片右上角状态标签与 `/api/siteMonitor` 请求。
-   - **预期与实测结果**：`/api/siteMonitor` 返回 HTTP 200 与 `latency` 数值，卡片直接显示毫秒级延迟（实测 `0x00 Community` `271 ms`、`Dopame Docs` `276 ms`、`Bing` `485 ms`）。
-5. **系统资源监控组件（CPU / 内存 / 磁盘）**
-   - **验证步骤**：检查顶部信息栏与 `/api/widgets/resources` 请求。
-   - **预期与实测结果**：`/api/widgets/resources?type=cpu`、`memory`、`disk&target=/` 均返回 HTTP 200，页面实时刷新显示 CPU 占用率、可用内存与可用磁盘空间（如 `33% CPU`、`7 GiB Free`、`127 GB Free`）。
-
-### 持久化与稳定性验证（数据不丢 & 跑得稳）
-
-- 通过应用内 `Edit Config` 按钮打开 YAML 配置编辑器，向 `bookmarks.yaml` 添加新书签 `Test Persist`（`https://example.com/`）并点击 `Save Config`，同时点击主题按钮切换主题；
-- 执行 `acdev stop` 完全退出应用后重新启动 `acdev dev --headless`；
-- 重启后通过 `acdev inspect`、`acdev eval` 与 `acdev action homepage list_bookmarks` 均确认 `TP Test Persist example.com` 书签与切换后的主题设置完整保留，且两轮流程均 0 控制台错误、0 网络失败请求。
-
----
-
-## 新增实用功能
-
-### 应用内 YAML 配置编辑器（In-App Config Editor）
-
-上游 Homepage 在容器中通常需要外部挂载宿主机目录并手动编辑 YAML 文件。针对 Dopame OS 桌面应用体验，我们在页面左下角新增了不遮挡主界面的原生 `<button aria-label="Edit Config">Edit Config</button>` 及页内模态框（完全不使用 `confirm()` / `prompt()`）：
-
-- 支持在线切换、查看、编辑和重载 4 个核心配置文件：`services.yaml`、`bookmarks.yaml`、`widgets.yaml`、`settings.yaml`；
-- 显示当前实际持久化路径（`ACDE_APP_DATA/config`）；
-- 保存时由 `/api/dopame/config` 进行白名单校验、YAML 语法校验及分组结构校验，校验失败时在模态框内联提示错误，校验通过后写入持久化目录、自动清理服务端 SSR 缓存并刷新仪表盘立即生效。
-
----
-
-## 总管可操作 & 总管可调用
-
-### 总管可操作（语义无障碍树）
-
-经 `acdev inspect` 验证，页面所有关键交互控件均暴露清晰语义角色与可读名称：
-- 搜索输入框：`combobox "Search…"` 与引擎选择按钮 `button "Search engine: Bing"`；
-- 服务与书签分组折叠按钮、所有服务卡片与书签链接；
-- 主题切换按钮 `button "Switch to light theme"` / `button "Switch to dark theme"`（含 `aria-pressed`）与配色按钮 `button "Change color"`；
-- 配置编辑器入口 `button "Edit Config"` 及模态框内的 `dialog "Edit Homepage Configuration"`、`combobox "Configuration File"`、`textbox "YAML Content"`、`button "Reload"`、`button "Cancel"`、`button "Save Config"`、`button "Close Config Editor"`。
-
-### 总管可调用（`acde:actions` 声明与实测）
-
-在 `acde.config.jsonc` 的 `actions` 中声明了 5 个覆盖核心能力的工具，并由 `DopameBridge.jsx` 动态注册处理器。以下 5 条命令均已在本地 `acdev dev --headless` 下实测返回 `{"ok": true, ...}`（退出码 0）：
+## 总管
+- **总管能操作**：全页面使用原生语义标签，经 `acdev inspect` 可识别：
+  - 搜索栏：`combobox "Search…"`、`button "Submit search"`、`button "Search engine: Bing"`、`listbox "Select search engine"`、`listbox "Search suggestions"` 及对应 `option`。
+  - 主体与页脚：各分组折叠 `button`（含 `heading [level=2]`）、服务卡片与书签 `link`、`button "Edit Config"`、主题切换 `button "Switch to light/dark theme"`。
+  - 配置弹窗：`dialog "Edit Homepage Configuration" [modal]`、`combobox "Configuration File"`、`textbox "YAML Content"`、`button "Reload"` / `"Cancel"` / `"Save Config"` / `"Close Config Editor"`，反馈区域使用 `role="status"` / `role="alert"`。
+- **总管能调用**：`acde.config.jsonc` 声明 5 个 action，均由 `acde:actions` 动态注册（注：`acdev 0.1.3` 校验和构建均放行但不写入 manifest，`acdev 1.2.3+` 完整写入并可调用）：
+  - `list_services`（`readOnly: true`）：返回服务分组、卡片及实时 `siteMonitor` 状态与延迟。
+  - `list_bookmarks`（`readOnly: true`）：返回 `bookmarks.yaml` 全部书签分组与条目。
+  - `search_suggestions`（`readOnly: true`）：查询搜索联想建议（默认 `Bing`）。
+  - `get_system_resources`（`readOnly: true`）：读取主机 CPU、内存与磁盘用量。
+  - `add_bookmark`（`destructive: false`）：向 `ACDE_APP_DATA/config/bookmarks.yaml` 追加书签并持久化。
 
 ```powershell
-# 1. 读取已配置服务及实时 siteMonitor 状态
 '{"includeStatus":true}' | acdev action homepage list_services -
-
-# 2. 列出 bookmarks.yaml 全部书签
 '{}' | acdev action homepage list_bookmarks -
-
-# 3. 查询搜索联想建议（默认 providerName 为 Bing）
 '{"query":"homepage","providerName":"Bing"}' | acdev action homepage search_suggestions -
-
-# 4. 读取主机 CPU、内存与磁盘使用率
 '{"diskTarget":"/"}' | acdev action homepage get_system_resources -
-
-# 5. 新增书签并持久化写入 ACDE_APP_DATA/config/bookmarks.yaml
 '{"group":"Tools & Search","name":"Example","href":"https://example.org","abbr":"EX"}' | acdev action homepage add_bookmark -
 ```
 
----
-
-## 本地构建与开发命令
-
-```bash
-bun install --frozen-lockfile
-acdev check --platform linux
-acdev build
-acdev dev --headless
-```
-
-> 宿主机仅安装 Node.js（未安装 Bun）时，可使用 `npm install` 配合 `acdev dev` 进行本地调试；CI 与 Dopame OS 标准打包均遵循上述 Bun 工作流。
-
----
-
-## 已知限制与环境差异说明
-
-1. **CI `acdev 0.1.3` + Bun 与本地 `acdev 1.2.3` 实测对照**：
-   - 本仓库保留模板 `.github/workflows/check.yml`（`ubuntu-24.04`、`bun 1.4.5`、`ACDEV_VERSION: 0.1.3`）及模板 `acde.config.schema.json`，并已使用一次性 `ubuntu:24.04` Linux Docker 容器 1:1 复现生成 `bun.lock` 且全程实测通过：`bun install --frozen-lockfile`（720 packages）、`acdev check --platform linux`（exit 0）、`acdev build`（exit 0，`28.5 s`），产物 `.acde/backend/src/skeleton/` 完整包含全部 7 个 `.yaml` 骨架文件。
-   - **关于 `acde.config.jsonc` 的 `actions` 字段**：`acdev 0.1.3` 校验（`acdev check`）完全放行 `actions` 与 `icon: "public/apple-touch-icon.png"` 且 0 报错；但由于 `0.1.3` 尚早于 `actions` 规范，`acdev 0.1.3 build` 输出的 `.acde/package.json` 会忽略未识别的 `actions` 字段，而 `acdev 1.2.3 build` 会完整写入 `actions` 并在本地端到端实测中支持全部 5 个 `acdev action homepage <name>` 调用。同一份 `acde.config.jsonc` 可同时兼容 CI `0.1.3` 与新版 Dopame OS 运行时。
-2. **SDK 路径提示（非阻塞 warning）**：
-   - `package.json` 保留模板的 `"@acde/api": "https://pkgs.dopame.ai/acdev/0.1.3/acde-api-0.1.3.tar.gz"`，在 `acdev 0.1.3` 与 `acdev 1.2.3` 下 `acdev check` 会输出一条非阻塞 warning（提示可运行 `acdev sdk update`），不影响 `acdev check --platform linux`（退出码 0）与 `acdev build`（退出码 0）。
-3. **外网可达性与代理**：
-   - 在中国大陆直连网络环境下，Node.js 的 `httpProxy` 默认不走本地系统代理，`github.com` 偶发连接超时（`siteMonitor` 显示 500 或等待超时），`0x00.community`、`docs.dopame.ai`、`www.bing.com` 与 Bing 联想接口均直连稳定返回 HTTP 200；在 Dopame OS（Bun 运行时原生遵循代理环境变量）或国际网络环境下 `github.com` 亦可稳定返回 200。
-4. **Docker / Kubernetes / Proxmox 发现**：
-   - 上游内置的容器自动发现功能需要对应宿主机 socket 或集群配置，Dopame OS 独立应用模式下默认不依赖这些外部服务，仅使用持久化 YAML 配置即可完整运行。
-
----
-
-## 使用的 AI 工具
-
-- 本次迁移、适配补丁编写、端到端自动化验收与文档整理使用 **Antigravity**（Gemini 模型代理）协同完成。
+## AI 工具
+- **Antigravity**（Gemini 模型代理）

@@ -4,20 +4,34 @@
 
 - Dopame Ecosystem:
     - 0x00 Community:
+        icon: /icons/dopame-community.svg
         href: https://0x00.community/
         description: Dopame OS developer community and Star Hunter portal
         siteMonitor: https://0x00.community
     - Dopame Docs:
+        icon: /icons/dopame-docs.svg
         href: https://docs.dopame.ai/
         description: Dopame OS documentation and acdev guides
         siteMonitor: https://docs.dopame.ai
+    - Homepage Docs:
+        icon: /icons/homepage.svg
+        href: https://gethomepage.dev/
+        description: Official Homepage configuration & widget reference
+        siteMonitor: https://gethomepage.dev
 
-- Developer Services:
+- Developer & Web:
     - Bing:
+        icon: /icons/bing.svg
         href: https://www.bing.com/
         description: Web search and live suggestion service
         siteMonitor: https://www.bing.com
-    - GitHub:
-        href: https://github.com/
-        description: Source code hosting and upstream homepage repository
-        siteMonitor: https://github.com
+    - npmmirror:
+        icon: /icons/npm.svg
+        href: https://npmmirror.com/
+        description: Fast npm package registry & mirror status
+        siteMonitor: https://npmmirror.com
+    - Gitee:
+        icon: /icons/gitee.svg
+        href: https://gitee.com/
+        description: Git code hosting and open-source repositories
+        siteMonitor: https://gitee.com

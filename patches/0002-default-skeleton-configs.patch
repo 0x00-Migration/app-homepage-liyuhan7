@@ -1,8 +1,8 @@
 diff --git a/src/skeleton/services.yaml b/src/skeleton/services.yaml
-index 39b3792..2ee951f 100644
+index 39b3792..0f1877a 100644
 --- a/src/skeleton/services.yaml
 +++ b/src/skeleton/services.yaml
-@@ -2,17 +2,22 @@
+@@ -2,17 +2,36 @@
  # For configuration options and examples, please see:
  # https://gethomepage.dev/configs/services/
  
@@ -12,13 +12,20 @@ index 39b3792..2ee951f 100644
 -        description: Homepage is awesome
 +- Dopame Ecosystem:
 +    - 0x00 Community:
++        icon: /icons/dopame-community.svg
 +        href: https://0x00.community/
 +        description: Dopame OS developer community and Star Hunter portal
 +        siteMonitor: https://0x00.community
 +    - Dopame Docs:
++        icon: /icons/dopame-docs.svg
 +        href: https://docs.dopame.ai/
 +        description: Dopame OS documentation and acdev guides
 +        siteMonitor: https://docs.dopame.ai
++    - Homepage Docs:
++        icon: /icons/homepage.svg
++        href: https://gethomepage.dev/
++        description: Official Homepage configuration & widget reference
++        siteMonitor: https://gethomepage.dev
  
 -- My Second Group:
 -    - My Second Service:
@@ -29,25 +36,34 @@ index 39b3792..2ee951f 100644
 -    - My Third Service:
 -        href: http://localhost/
 -        description: Homepage is 😎
-+- Developer Services:
++- Developer & Web:
 +    - Bing:
++        icon: /icons/bing.svg
 +        href: https://www.bing.com/
 +        description: Web search and live suggestion service
 +        siteMonitor: https://www.bing.com
-+    - GitHub:
-+        href: https://github.com/
-+        description: Source code hosting and upstream homepage repository
-+        siteMonitor: https://github.com
++    - npmmirror:
++        icon: /icons/npm.svg
++        href: https://npmmirror.com/
++        description: Fast npm package registry & mirror status
++        siteMonitor: https://npmmirror.com
++    - Gitee:
++        icon: /icons/gitee.svg
++        href: https://gitee.com/
++        description: Git code hosting and open-source repositories
++        siteMonitor: https://gitee.com
 diff --git a/src/skeleton/bookmarks.yaml b/src/skeleton/bookmarks.yaml
-index 2b82ea7..e5daa2f 100644
+index 2b82ea7..cb17ea5 100644
 --- a/src/skeleton/bookmarks.yaml
 +++ b/src/skeleton/bookmarks.yaml
-@@ -2,17 +2,18 @@
+@@ -2,17 +2,24 @@
  # For configuration options and examples, please see:
  # https://gethomepage.dev/configs/bookmarks
  
 -- Developer:
 -    - Github:
+-        - abbr: GH
+-          href: https://github.com/
 +- Community & Docs:
 +    - 0x00 Community:
 +        - abbr: "00"
@@ -55,12 +71,10 @@ index 2b82ea7..e5daa2f 100644
 +    - Dopame Docs:
 +        - abbr: DD
 +          href: https://docs.dopame.ai/
-+
-+- Tools & Search:
-+    - GitHub:
-         - abbr: GH
-           href: https://github.com/
--
++    - Homepage Docs:
++        - abbr: HP
++          href: https://gethomepage.dev/
+ 
 -- Social:
 -    - Reddit:
 -        - abbr: RE
@@ -70,31 +84,180 @@ index 2b82ea7..e5daa2f 100644
 -    - YouTube:
 -        - abbr: YT
 -          href: https://youtube.com/
++- Tools & Search:
 +    - Bing:
 +        - abbr: BG
 +          href: https://www.bing.com/
++    - Baidu:
++        - abbr: BD
++          href: https://www.baidu.com/
++    - npmmirror:
++        - abbr: NM
++          href: https://npmmirror.com/
 diff --git a/src/skeleton/widgets.yaml b/src/skeleton/widgets.yaml
-index b1cf0f5..e8104aa 100644
+index b1cf0f5..2c5848c 100644
 --- a/src/skeleton/widgets.yaml
 +++ b/src/skeleton/widgets.yaml
-@@ -8,5 +8,6 @@
+@@ -7,6 +7,13 @@
+     memory: true
      disk: /
  
++- datetime:
++    text_size: xl
++    format:
++      timeStyle: short
++      dateStyle: medium
++
  - search:
 -    provider: duckduckgo
-+    provider: [bing, duckduckgo, baidu, google]
++    provider: [bing, baidu, duckduckgo, google]
      target: _blank
 +    showSearchSuggestions: true
 diff --git a/src/skeleton/settings.yaml b/src/skeleton/settings.yaml
-index 2e828c0..2a44370 100644
+index 2e828c0..2512e7a 100644
 --- a/src/skeleton/settings.yaml
 +++ b/src/skeleton/settings.yaml
-@@ -2,6 +2,8 @@
+@@ -2,6 +2,32 @@
  # For configuration options and examples, please see:
  # https://gethomepage.dev/configs/settings/
  
 +title: Homepage
++theme: dark
++color: slate
++headerStyle: boxedWidgets
++cardBlur: md
++hideVersion: true
++background:
++  image: /images/backdrop.jpg
++  blur: sm
++  saturate: 70
++  brightness: 55
++  opacity: 65
++layout:
++  Dopame Ecosystem:
++    style: row
++    columns: 3
++  Developer & Web:
++    style: row
++    columns: 3
++  Community & Docs:
++    style: row
++    columns: 3
++  Tools & Search:
++    style: row
++    columns: 3
 +
  providers:
    openweathermap: openweathermapapikey
    weatherapi: weatherapiapikey
+diff --git a/public/icons/dopame-community.svg b/public/icons/dopame-community.svg
+new file mode 100644
+index 0000000..6db4cfb
+--- /dev/null
++++ b/public/icons/dopame-community.svg
+@@ -0,0 +1,13 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs>
++    <linearGradient id="dc-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
++      <stop offset="0%" stop-color="#38BDF8"/>
++      <stop offset="55%" stop-color="#6366F1"/>
++      <stop offset="100%" stop-color="#4338CA"/>
++    </linearGradient>
++  </defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#dc-bg)"/>
++  <circle cx="24" cy="32" r="9.5" stroke="#FFFFFF" stroke-width="4.2"/>
++  <circle cx="40" cy="32" r="9.5" stroke="#E0F2FE" stroke-width="4.2"/>
++  <circle cx="32" cy="32" r="2.6" fill="#FFFFFF"/>
++</svg>
+diff --git a/public/icons/dopame-docs.svg b/public/icons/dopame-docs.svg
+new file mode 100644
+index 0000000..248dd03
+--- /dev/null
++++ b/public/icons/dopame-docs.svg
+@@ -0,0 +1,15 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs>
++    <linearGradient id="dd-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
++      <stop offset="0%" stop-color="#34D399"/>
++      <stop offset="100%" stop-color="#0F766E"/>
++    </linearGradient>
++  </defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#dd-bg)"/>
++  <path d="M18 20.5C18 18.6 19.6 17 21.5 17H31V46H21.5C19.6 46 18 44.4 18 42.5V20.5Z" fill="#FFFFFF" fill-opacity="0.92"/>
++  <path d="M33 17H42.5C44.4 17 46 18.6 46 20.5V42.5C46 44.4 44.4 46 42.5 46H33V17Z" fill="#CCFBF1" fill-opacity="0.88"/>
++  <rect x="21.5" y="23" width="6.5" height="2.6" rx="1.3" fill="#0F766E"/>
++  <rect x="21.5" y="29" width="6.5" height="2.6" rx="1.3" fill="#0F766E"/>
++  <rect x="36" y="23" width="6.5" height="2.6" rx="1.3" fill="#0F766E"/>
++  <rect x="36" y="29" width="6.5" height="2.6" rx="1.3" fill="#0F766E"/>
++</svg>
+diff --git a/public/icons/homepage.svg b/public/icons/homepage.svg
+new file mode 100644
+index 0000000..7facbe0
+--- /dev/null
++++ b/public/icons/homepage.svg
+@@ -0,0 +1,14 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs>
++    <linearGradient id="hp-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
++      <stop offset="0%" stop-color="#A855F7"/>
++      <stop offset="55%" stop-color="#6366F1"/>
++      <stop offset="100%" stop-color="#0EA5E9"/>
++    </linearGradient>
++  </defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#hp-bg)"/>
++  <rect x="16" y="16" width="14" height="14" rx="4" fill="#FFFFFF"/>
++  <rect x="34" y="16" width="14" height="14" rx="4" fill="#E0E7FF" fill-opacity="0.9"/>
++  <rect x="16" y="34" width="14" height="14" rx="4" fill="#E0E7FF" fill-opacity="0.9"/>
++  <rect x="34" y="34" width="14" height="14" rx="4" fill="#38BDF8"/>
++</svg>
+diff --git a/public/icons/bing.svg b/public/icons/bing.svg
+new file mode 100644
+index 0000000..6aa9b37
+--- /dev/null
++++ b/public/icons/bing.svg
+@@ -0,0 +1,11 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs>
++    <linearGradient id="bg-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
++      <stop offset="0%" stop-color="#22D3EE"/>
++      <stop offset="55%" stop-color="#0284C7"/>
++      <stop offset="100%" stop-color="#1D4ED8"/>
++    </linearGradient>
++  </defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#bg-bg)"/>
++  <path d="M22 15L29 18.5V39.5L43 31.5L36 28.5L33 22.5L48 28V37L29 48.5L22 44.5V15Z" fill="#FFFFFF"/>
++</svg>
+diff --git a/public/icons/npm.svg b/public/icons/npm.svg
+new file mode 100644
+index 0000000..0e97156
+--- /dev/null
++++ b/public/icons/npm.svg
+@@ -0,0 +1,12 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs>
++    <linearGradient id="nm-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
++      <stop offset="0%" stop-color="#FB7185"/>
++      <stop offset="100%" stop-color="#BE123C"/>
++    </linearGradient>
++  </defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#nm-bg)"/>
++  <path d="M32 15L47 23.5V40.5L32 49L17 40.5V23.5L32 15Z" stroke="#FFFFFF" stroke-width="3.6" stroke-linejoin="round"/>
++  <path d="M17.5 24L32 32.5L46.5 24" stroke="#FFE4E6" stroke-width="3.2" stroke-linejoin="round"/>
++  <path d="M32 32.5V48.5" stroke="#FFE4E6" stroke-width="3.2"/>
++</svg>
+diff --git a/public/icons/gitee.svg b/public/icons/gitee.svg
+new file mode 100644
+index 0000000..c8b4dcb
+--- /dev/null
++++ b/public/icons/gitee.svg
+@@ -0,0 +1,10 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs>
++    <linearGradient id="gt-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
++      <stop offset="0%" stop-color="#F97316"/>
++      <stop offset="100%" stop-color="#DC2626"/>
++    </linearGradient>
++  </defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#gt-bg)"/>
++  <path d="M44 27H31.5C30.1 27 29 28.1 29 29.5V34.5C29 35.9 30.1 37 31.5 37H39.5V40.5C39.5 41.3 38.8 42 38 42H24C22.9 42 22 41.1 22 40V26C22 23.8 23.8 22 26 22H44C45.1 22 46 21.1 46 20V17.5C46 16.7 45.3 16 44.5 16H26C19.9 16 15 20.9 15 27V40.5C15 44.6 18.4 48 22.5 48H41.5C44.5 48 47 45.5 47 42.5V29.5C47 28.1 45.9 27 44.5 27H44Z" fill="#FFFFFF"/>
++</svg>

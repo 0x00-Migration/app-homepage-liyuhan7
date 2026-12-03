@@ -1,5 +1,5 @@
 import * as yaml from "js-yaml";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 
 const CONFIG_FILES = ["services.yaml", "bookmarks.yaml", "widgets.yaml", "settings.yaml"];
@@ -61,28 +61,115 @@ export default function DopameBridge() {
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const [toast, setToast] = useState(null);
 
-  const loadConfigFiles = useCallback(async (fileToSelect) => {
-    setLoading(true);
-    setErrorMessage("");
-    setStatusMessage("");
-    try {
-      const response = await fetch("/api/dopame/config");
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || `HTTP ${response.status}`);
-      }
-      const nextFiles = data.files || {};
-      const activeFile = fileToSelect || selectedFile;
-      setConfigDir(data.configDir || "");
-      setFiles(nextFiles);
-      setEditorContent(nextFiles[activeFile] ?? "");
-    } catch (err) {
-      setErrorMessage(err?.message || "Failed to load configuration files.");
-    } finally {
-      setLoading(false);
+  const acdeOpenRef = useRef(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((nextToast, durationMs = 3200) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
     }
-  }, [selectedFile]);
+    setToast(nextToast);
+    if (durationMs > 0) {
+      toastTimerRef.current = setTimeout(() => {
+        setToast(null);
+      }, durationMs);
+    }
+  }, []);
+
+  const openExternalUrl = useCallback(
+    async (rawUrl) => {
+      const externalUrl = isExternalHttpUrl(rawUrl);
+      if (!externalUrl) {
+        return { ok: false, error: "Invalid external URL" };
+      }
+
+      let hostname = externalUrl;
+      try {
+        hostname = new URL(externalUrl).hostname;
+      } catch {
+        // fallback to full URL
+      }
+
+      let acdeErrorMessage = null;
+      const acdeOpenFn = acdeOpenRef.current;
+
+      // 1. Primary path: Dopame OS native acde:open (desktop / session mode)
+      if (typeof acdeOpenFn === "function") {
+        try {
+          await acdeOpenFn({ kind: "open-link", url: externalUrl });
+          showToast({ kind: "success", text: `Opened ${hostname}`, url: externalUrl });
+          return { ok: true, method: "acde:open", url: externalUrl };
+        } catch (err) {
+          acdeErrorMessage = err?.message || String(err);
+          // 501 unsupported is expected in single-app `acdev dev` standalone mode; fall through cleanly
+        }
+      }
+
+      // 2. Fallback path: host default browser via local Next.js backend (for `acdev dev` standalone mode)
+      try {
+        const res = await fetch("/api/dopame/open", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: externalUrl }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.ok) {
+          showToast({ kind: "success", text: `Opened ${hostname} in default browser`, url: externalUrl });
+          return { ok: true, method: "host-browser", url: externalUrl };
+        }
+        const reason = data?.error || `HTTP ${res.status}`;
+        showToast(
+          {
+            kind: "error",
+            text: `Could not open ${hostname}: ${reason}`,
+            url: externalUrl,
+          },
+          6000,
+        );
+        return { ok: false, error: reason, acdeError: acdeErrorMessage, url: externalUrl };
+      } catch (err) {
+        const reason = err?.message || acdeErrorMessage || "Unable to open external link";
+        showToast(
+          {
+            kind: "error",
+            text: `Could not open ${hostname}: ${reason}`,
+            url: externalUrl,
+          },
+          6000,
+        );
+        return { ok: false, error: reason, acdeError: acdeErrorMessage, url: externalUrl };
+      }
+    },
+    [showToast],
+  );
+
+  const loadConfigFiles = useCallback(
+    async (fileToSelect) => {
+      setLoading(true);
+      setErrorMessage("");
+      setStatusMessage("");
+      try {
+        const response = await fetch("/api/dopame/config");
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data?.error || `HTTP ${response.status}`);
+        }
+        const nextFiles = data.files || {};
+        const activeFile = fileToSelect || selectedFile;
+        setConfigDir(data.configDir || "");
+        setFiles(nextFiles);
+        setEditorContent(nextFiles[activeFile] ?? "");
+      } catch (err) {
+        setErrorMessage(err?.message || "Failed to load configuration files.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [selectedFile],
+  );
 
   const handleOpenEditor = useCallback(() => {
     setIsOpen(true);
@@ -151,65 +238,66 @@ export default function DopameBridge() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleCloseEditor, isOpen]);
 
-  // Register acde:open external link bridge (dynamic import only, never top-level)
+  // Register external link bridge (acde:open + standalone host-browser fallback)
   useEffect(() => {
     let active = true;
-    let removeClickListener = null;
-    let restoreWindowOpen = null;
 
     (async () => {
       try {
         const mod = await runtimeImport("acde:open");
         const openFn = typeof mod === "function" ? mod : mod?.open ?? mod?.default;
-        if (!active || typeof openFn !== "function") return;
-
-        const origWindowOpen = typeof window.open === "function" ? window.open.bind(window) : null;
-
-        const handleClick = (event) => {
-          if (event.defaultPrevented || event.button !== 0) return;
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-
-          const anchor = event.target?.closest?.("a[href]");
-          if (!anchor) return;
-
-          const externalUrl = isExternalHttpUrl(anchor.href);
-          if (!externalUrl) return;
-
-          event.preventDefault();
-          openFn({ kind: "open-link", url: externalUrl }).catch(() => {
-            origWindowOpen?.(externalUrl, anchor.target || "_blank", "noopener,noreferrer");
-          });
-        };
-
-        document.addEventListener("click", handleClick);
-        removeClickListener = () => document.removeEventListener("click", handleClick);
-
-        if (origWindowOpen) {
-          window.open = (url, target, features) => {
-            const externalUrl = isExternalHttpUrl(typeof url === "string" ? url : url?.toString?.());
-            if (externalUrl) {
-              openFn({ kind: "open-link", url: externalUrl }).catch(() => {
-                origWindowOpen(externalUrl, target || "_blank", features);
-              });
-              return null;
-            }
-            return origWindowOpen(url, target, features);
-          };
-          restoreWindowOpen = () => {
-            window.open = origWindowOpen;
-          };
+        if (active && typeof openFn === "function") {
+          acdeOpenRef.current = openFn;
         }
       } catch {
-        // Gracefully degrade when acde:open is unavailable (e.g. standard browser preview)
+        // Running outside acde runtime; openExternalUrl will use backend fallback
       }
     })();
 
+    const origWindowOpen = typeof window.open === "function" ? window.open.bind(window) : null;
+    window.__dopameOpenExternal = openExternalUrl;
+
+    const handleClick = (event) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+      const anchor = event.target?.closest?.("a[href]");
+      if (!anchor) return;
+
+      const externalUrl = isExternalHttpUrl(anchor.href);
+      if (!externalUrl) return;
+
+      event.preventDefault();
+      openExternalUrl(externalUrl);
+    };
+
+    document.addEventListener("click", handleClick);
+
+    if (origWindowOpen) {
+      window.open = (url, target, features) => {
+        const externalUrl = isExternalHttpUrl(typeof url === "string" ? url : url?.toString?.());
+        if (externalUrl) {
+          openExternalUrl(externalUrl);
+          return null;
+        }
+        return origWindowOpen(url, target, features);
+      };
+    }
+
     return () => {
       active = false;
-      removeClickListener?.();
-      restoreWindowOpen?.();
+      document.removeEventListener("click", handleClick);
+      if (origWindowOpen) {
+        window.open = origWindowOpen;
+      }
+      if (window.__dopameOpenExternal === openExternalUrl) {
+        delete window.__dopameOpenExternal;
+      }
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
     };
-  }, []);
+  }, [openExternalUrl]);
 
   // Register acde:actions handlers (dynamic import only, never top-level)
   useEffect(() => {
@@ -491,24 +579,57 @@ export default function DopameBridge() {
 
   return (
     <>
-      <button
-        type="button"
-        aria-label="Edit Config"
-        onClick={handleOpenEditor}
-        className="fixed bottom-4 left-4 z-40 rounded-md px-3 py-1.5 text-xs font-medium shadow-md border border-theme-400/50 bg-theme-100/90 text-theme-900 hover:bg-theme-200 dark:bg-theme-800/90 dark:text-theme-100 dark:border-theme-600 dark:hover:bg-theme-700 cursor-pointer focus:outline-none focus:ring-2 focus:ring-theme-500"
-      >
-        Edit Config
-      </button>
+      <div className="fixed bottom-6 inset-x-0 z-40 pointer-events-none">
+        <div className="container mx-auto px-8 flex justify-start">
+          <button
+            type="button"
+            aria-label="Edit Config"
+            onClick={handleOpenEditor}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md border border-theme-400/30 bg-white/75 text-theme-900 hover:bg-white/95 dark:bg-white/10 dark:text-white/90 dark:border-white/15 dark:hover:bg-white/20 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+          >
+            <svg className="w-3.5 h-3.5 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M12 20h9" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>Edit Config</span>
+          </button>
+        </div>
+      </div>
+
+      {toast && (
+        <div
+          role={toast.kind === "error" ? "alert" : "status"}
+          className={`fixed bottom-5 right-6 z-50 flex items-center gap-2.5 rounded-full px-4 py-2 text-xs font-medium shadow-xl backdrop-blur-md border ${
+            toast.kind === "error"
+              ? "bg-rose-950/90 text-rose-100 border-rose-500/40"
+              : "bg-slate-900/85 text-slate-100 border-white/15"
+          }`}
+        >
+          <span className="max-w-xs truncate">{toast.text}</span>
+          {toast.kind === "error" && toast.url && (
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText?.(toast.url).catch(() => null);
+                showToast({ kind: "success", text: "Copied URL to clipboard" }, 2000);
+              }}
+              className="rounded-full px-2 py-0.5 bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+            >
+              Copy URL
+            </button>
+          )}
+        </div>
+      )}
 
       {isOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Edit Homepage Configuration"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
         >
-          <div className="w-full max-w-3xl rounded-lg shadow-2xl border border-theme-300 dark:border-theme-700 bg-white dark:bg-theme-900 text-theme-900 dark:text-theme-100 flex flex-col max-h-[90vh]">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-theme-200 dark:border-theme-700">
+          <div className="w-full max-w-3xl rounded-xl shadow-2xl border border-white/15 bg-white/95 dark:bg-slate-900/95 text-theme-900 dark:text-theme-100 flex flex-col max-h-[90vh]">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-theme-200 dark:border-white/10">
               <div>
                 <h2 className="text-sm font-semibold">Edit Homepage Configuration</h2>
                 {configDir && (
@@ -521,7 +642,7 @@ export default function DopameBridge() {
                 type="button"
                 aria-label="Close Config Editor"
                 onClick={handleCloseEditor}
-                className="rounded px-2 py-1 text-xs font-medium border border-theme-300 dark:border-theme-600 hover:bg-theme-100 dark:hover:bg-theme-800 cursor-pointer"
+                className="rounded-md px-2.5 py-1 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
                 Close
               </button>
@@ -538,7 +659,7 @@ export default function DopameBridge() {
                   value={selectedFile}
                   onChange={handleSelectFile}
                   disabled={loading || saving}
-                  className="rounded-md border border-theme-300 dark:border-theme-600 bg-white dark:bg-theme-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100"
+                  className="rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100"
                 >
                   {CONFIG_FILES.map((file) => (
                     <option key={file} value={file}>
@@ -560,7 +681,7 @@ export default function DopameBridge() {
                   rows={16}
                   spellCheck={false}
                   disabled={loading || saving}
-                  className="w-full rounded-md border border-theme-300 dark:border-theme-600 bg-theme-50 dark:bg-theme-950 p-3 font-mono text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-theme-500"
+                  className="w-full rounded-md border border-theme-300 dark:border-white/15 bg-theme-50 dark:bg-slate-950 p-3 font-mono text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
                 />
               </div>
 
@@ -583,12 +704,12 @@ export default function DopameBridge() {
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-theme-200 dark:border-theme-700">
+            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-theme-200 dark:border-white/10">
               <button
                 type="button"
                 onClick={() => loadConfigFiles(selectedFile)}
                 disabled={loading || saving}
-                className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-theme-600 hover:bg-theme-100 dark:hover:bg-theme-800 cursor-pointer"
+                className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
                 Reload
               </button>
@@ -596,7 +717,7 @@ export default function DopameBridge() {
                 type="button"
                 onClick={handleCloseEditor}
                 disabled={saving}
-                className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-theme-600 hover:bg-theme-100 dark:hover:bg-theme-800 cursor-pointer"
+                className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
                 Cancel
               </button>
@@ -604,7 +725,7 @@ export default function DopameBridge() {
                 type="button"
                 onClick={handleSaveConfig}
                 disabled={loading || saving}
-                className="rounded-md px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                className="rounded-md px-3.5 py-1.5 text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
               >
                 {saving ? "Saving..." : "Save Config"}
               </button>

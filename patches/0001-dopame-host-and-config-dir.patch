@@ -39,7 +39,7 @@ index dcd133b..80acba2 100644
    images: {
      remotePatterns: [
 diff --git a/src/utils/config/config.js b/src/utils/config/config.js
-index 92e8fb4..e655c1c 100644
+index 92e8fb4..8f6b41b 100644
 --- a/src/utils/config/config.js
 +++ b/src/utils/config/config.js
 @@ -1,5 +1,5 @@
@@ -50,7 +50,7 @@ index 92e8fb4..e655c1c 100644
  
  import cache from "memory-cache";
  
-@@ -9,9 +9,86 @@ const cacheKey = "homepageEnvironmentVariables";
+@@ -9,9 +9,136 @@ const cacheKey = "homepageEnvironmentVariables";
  const homepageVarPrefix = "HOMEPAGE_VAR_";
  const homepageFilePrefix = "HOMEPAGE_FILE_";
  
@@ -58,23 +58,37 @@ index 92e8fb4..e655c1c 100644
 +  "services.yaml": `---
 +- Dopame Ecosystem:
 +    - 0x00 Community:
++        icon: /icons/dopame-community.svg
 +        href: https://0x00.community/
 +        description: Dopame OS developer community and Star Hunter portal
 +        siteMonitor: https://0x00.community
 +    - Dopame Docs:
++        icon: /icons/dopame-docs.svg
 +        href: https://docs.dopame.ai/
 +        description: Dopame OS documentation and acdev guides
 +        siteMonitor: https://docs.dopame.ai
++    - Homepage Docs:
++        icon: /icons/homepage.svg
++        href: https://gethomepage.dev/
++        description: Official Homepage configuration & widget reference
++        siteMonitor: https://gethomepage.dev
 +
-+- Developer Services:
++- Developer & Web:
 +    - Bing:
++        icon: /icons/bing.svg
 +        href: https://www.bing.com/
 +        description: Web search and live suggestion service
 +        siteMonitor: https://www.bing.com
-+    - GitHub:
-+        href: https://github.com/
-+        description: Source code hosting and upstream homepage repository
-+        siteMonitor: https://github.com
++    - npmmirror:
++        icon: /icons/npm.svg
++        href: https://npmmirror.com/
++        description: Fast npm package registry & mirror status
++        siteMonitor: https://npmmirror.com
++    - Gitee:
++        icon: /icons/gitee.svg
++        href: https://gitee.com/
++        description: Git code hosting and open-source repositories
++        siteMonitor: https://gitee.com
 +`,
 +  "bookmarks.yaml": `---
 +- Community & Docs:
@@ -84,14 +98,20 @@ index 92e8fb4..e655c1c 100644
 +    - Dopame Docs:
 +        - abbr: DD
 +          href: https://docs.dopame.ai/
++    - Homepage Docs:
++        - abbr: HP
++          href: https://gethomepage.dev/
 +
 +- Tools & Search:
-+    - GitHub:
-+        - abbr: GH
-+          href: https://github.com/
 +    - Bing:
 +        - abbr: BG
 +          href: https://www.bing.com/
++    - Baidu:
++        - abbr: BD
++          href: https://www.baidu.com/
++    - npmmirror:
++        - abbr: NM
++          href: https://npmmirror.com/
 +`,
 +  "widgets.yaml": `---
 +- resources:
@@ -99,13 +119,43 @@ index 92e8fb4..e655c1c 100644
 +    memory: true
 +    disk: /
 +
++- datetime:
++    text_size: xl
++    format:
++      timeStyle: short
++      dateStyle: medium
++
 +- search:
-+    provider: [bing, duckduckgo, baidu, google]
++    provider: [bing, baidu, duckduckgo, google]
 +    target: _blank
 +    showSearchSuggestions: true
 +`,
 +  "settings.yaml": `---
 +title: Homepage
++theme: dark
++color: slate
++headerStyle: boxedWidgets
++cardBlur: md
++hideVersion: true
++background:
++  image: /images/backdrop.jpg
++  blur: sm
++  saturate: 70
++  brightness: 55
++  opacity: 65
++layout:
++  Dopame Ecosystem:
++    style: row
++    columns: 3
++  Developer & Web:
++    style: row
++    columns: 3
++  Community & Docs:
++    style: row
++    columns: 3
++  Tools & Search:
++    style: row
++    columns: 3
 +
 +providers:
 +  openweathermap: openweathermapapikey
@@ -138,7 +188,7 @@ index 92e8fb4..e655c1c 100644
  
  export default function checkAndCopyConfig(config) {
    // Ensure config directory exists
-@@ -26,12 +103,18 @@ export default function checkAndCopyConfig(config) {
+@@ -26,12 +153,18 @@ export default function checkAndCopyConfig(config) {
  
    const configYaml = join(CONF_DIR, config);
  
@@ -200,7 +250,7 @@ index fe9b6ae..cf679d2 100644
          })) ?? [],
      [widget],
 diff --git a/package.json b/package.json
-index fa121e0..3d72ef6 100644
+index fa121e0..408ea85 100644
 --- a/package.json
 +++ b/package.json
 @@ -3,7 +3,6 @@

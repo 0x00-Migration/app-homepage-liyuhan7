@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="hp-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A855F7"/>
+      <stop offset="55%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#hp-bg)"/>
+  <rect x="16" y="16" width="14" height="14" rx="4" fill="#FFFFFF"/>
+  <rect x="34" y="16" width="14" height="14" rx="4" fill="#E0E7FF" fill-opacity="0.9"/>
+  <rect x="16" y="34" width="14" height="14" rx="4" fill="#E0E7FF" fill-opacity="0.9"/>
+  <rect x="34" y="34" width="14" height="14" rx="4" fill="#38BDF8"/>
+</svg>

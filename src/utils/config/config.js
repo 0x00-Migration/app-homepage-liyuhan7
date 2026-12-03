@@ -13,23 +13,37 @@ const DEFAULT_SKELETON_CONTENTS = {
   "services.yaml": `---
 - Dopame Ecosystem:
     - 0x00 Community:
+        icon: /icons/dopame-community.svg
         href: https://0x00.community/
         description: Dopame OS developer community and Star Hunter portal
         siteMonitor: https://0x00.community
     - Dopame Docs:
+        icon: /icons/dopame-docs.svg
         href: https://docs.dopame.ai/
         description: Dopame OS documentation and acdev guides
         siteMonitor: https://docs.dopame.ai
+    - Homepage Docs:
+        icon: /icons/homepage.svg
+        href: https://gethomepage.dev/
+        description: Official Homepage configuration & widget reference
+        siteMonitor: https://gethomepage.dev
 
-- Developer Services:
+- Developer & Web:
     - Bing:
+        icon: /icons/bing.svg
         href: https://www.bing.com/
         description: Web search and live suggestion service
         siteMonitor: https://www.bing.com
-    - GitHub:
-        href: https://github.com/
-        description: Source code hosting and upstream homepage repository
-        siteMonitor: https://github.com
+    - npmmirror:
+        icon: /icons/npm.svg
+        href: https://npmmirror.com/
+        description: Fast npm package registry & mirror status
+        siteMonitor: https://npmmirror.com
+    - Gitee:
+        icon: /icons/gitee.svg
+        href: https://gitee.com/
+        description: Git code hosting and open-source repositories
+        siteMonitor: https://gitee.com
 `,
   "bookmarks.yaml": `---
 - Community & Docs:
@@ -39,14 +53,20 @@ const DEFAULT_SKELETON_CONTENTS = {
     - Dopame Docs:
         - abbr: DD
           href: https://docs.dopame.ai/
+    - Homepage Docs:
+        - abbr: HP
+          href: https://gethomepage.dev/
 
 - Tools & Search:
-    - GitHub:
-        - abbr: GH
-          href: https://github.com/
     - Bing:
         - abbr: BG
           href: https://www.bing.com/
+    - Baidu:
+        - abbr: BD
+          href: https://www.baidu.com/
+    - npmmirror:
+        - abbr: NM
+          href: https://npmmirror.com/
 `,
   "widgets.yaml": `---
 - resources:
@@ -54,13 +74,43 @@ const DEFAULT_SKELETON_CONTENTS = {
     memory: true
     disk: /
 
+- datetime:
+    text_size: xl
+    format:
+      timeStyle: short
+      dateStyle: medium
+
 - search:
-    provider: [bing, duckduckgo, baidu, google]
+    provider: [bing, baidu, duckduckgo, google]
     target: _blank
     showSearchSuggestions: true
 `,
   "settings.yaml": `---
 title: Homepage
+theme: dark
+color: slate
+headerStyle: boxedWidgets
+cardBlur: md
+hideVersion: true
+background:
+  image: /images/backdrop.jpg
+  blur: sm
+  saturate: 70
+  brightness: 55
+  opacity: 65
+layout:
+  Dopame Ecosystem:
+    style: row
+    columns: 3
+  Developer & Web:
+    style: row
+    columns: 3
+  Community & Docs:
+    style: row
+    columns: 3
+  Tools & Search:
+    style: row
+    columns: 3
 
 providers:
   openweathermap: openweathermapapikey
