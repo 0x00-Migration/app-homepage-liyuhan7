@@ -205,6 +205,21 @@ function Home({ initialSettings }) {
     if (quicklaunchDisabled) return undefined;
 
     function handleKeyDown(e) {
+      if (document.querySelector('[data-dopame-modal="true"]')) {
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearching((prev) => {
+          if (prev) {
+            setSearchString("");
+          }
+          return !prev;
+        });
+        return;
+      }
+
       if (e.target.tagName === "BODY" || e.target.id === "inner_wrapper") {
         if (
           (e.key.length === 1 &&
@@ -229,10 +244,24 @@ function Home({ initialSettings }) {
       }
     }
 
+    function handleQuickLaunchToggle() {
+      if (document.querySelector('[data-dopame-modal="true"]')) {
+        return;
+      }
+      setSearching((prev) => {
+        if (prev) {
+          setSearchString("");
+        }
+        return !prev;
+      });
+    }
+
     document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("dopame:quicklaunch", handleQuickLaunchToggle);
 
     return function cleanup() {
       document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("dopame:quicklaunch", handleQuickLaunchToggle);
     };
   });
 

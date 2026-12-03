@@ -1,42 +1,3 @@
-diff --git a/src/pages/api/widgets/resources.js b/src/pages/api/widgets/resources.js
-index e1ec1d5..c8507ce 100644
---- a/src/pages/api/widgets/resources.js
-+++ b/src/pages/api/widgets/resources.js
-@@ -38,10 +38,14 @@ async function handler(req, res) {
-     const fsSize = await si.fsSize();
-     logger.debug("fsSize:", JSON.stringify(fsSize));
- 
--    const drive = fsSize.find((fs) => {
-+    let drive = fsSize.find((fs) => {
-       return fs.mount === requested;
-     });
- 
-+    if (!drive && requested === "/" && fsSize.length > 0) {
-+      drive = fsSize[0];
-+    }
-+
-     if (!drive) {
-       logger.warn(`Drive not found for target: ${requested}`);
-       return res.status(404).json({ error: "Resource not available." });
-diff --git a/src/pages/api/search/searchSuggestion.js b/src/pages/api/search/searchSuggestion.js
-index 28b698a..75786e4 100644
---- a/src/pages/api/search/searchSuggestion.js
-+++ b/src/pages/api/search/searchSuggestion.js
-@@ -34,7 +34,13 @@ async function handler(req, res) {
-     return res.json([query, []]); // Responde with the same array format but with no suggestions.
-   }
- 
--  return res.send(await cachedRequest(`${provider.suggestionUrl}${encodeURIComponent(query)}`, 5, "Mozilla/5.0"));
-+  return res.send(
-+    await cachedRequest(
-+      `${provider.suggestionUrl}${encodeURIComponent(query)}`,
-+      5,
-+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-+    ),
-+  );
- }
- 
- export default withAuth(handler);
 diff --git a/src/components/widgets/search/search.jsx b/src/components/widgets/search/search.jsx
 index c41e299..032f0a8 100644
 --- a/src/components/widgets/search/search.jsx
@@ -472,3 +433,42 @@ index c41e299..032f0a8 100644
          </div>
        </Raw>
      </ContainerForm>
+diff --git a/src/pages/api/search/searchSuggestion.js b/src/pages/api/search/searchSuggestion.js
+index 28b698a..75786e4 100644
+--- a/src/pages/api/search/searchSuggestion.js
++++ b/src/pages/api/search/searchSuggestion.js
+@@ -34,7 +34,13 @@ async function handler(req, res) {
+     return res.json([query, []]); // Responde with the same array format but with no suggestions.
+   }
+ 
+-  return res.send(await cachedRequest(`${provider.suggestionUrl}${encodeURIComponent(query)}`, 5, "Mozilla/5.0"));
++  return res.send(
++    await cachedRequest(
++      `${provider.suggestionUrl}${encodeURIComponent(query)}`,
++      5,
++      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
++    ),
++  );
+ }
+ 
+ export default withAuth(handler);
+diff --git a/src/pages/api/widgets/resources.js b/src/pages/api/widgets/resources.js
+index e1ec1d5..c8507ce 100644
+--- a/src/pages/api/widgets/resources.js
++++ b/src/pages/api/widgets/resources.js
+@@ -38,10 +38,14 @@ async function handler(req, res) {
+     const fsSize = await si.fsSize();
+     logger.debug("fsSize:", JSON.stringify(fsSize));
+ 
+-    const drive = fsSize.find((fs) => {
++    let drive = fsSize.find((fs) => {
+       return fs.mount === requested;
+     });
+ 
++    if (!drive && requested === "/" && fsSize.length > 0) {
++      drive = fsSize[0];
++    }
++
+     if (!drive) {
+       logger.warn(`Drive not found for target: ${requested}`);
+       return res.status(404).json({ error: "Resource not available." });

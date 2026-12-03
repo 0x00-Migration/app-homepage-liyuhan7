@@ -95,7 +95,7 @@ export async function cachedRequest(url, duration = 5, ua = "homepage") {
       Accept: "application/json",
     },
   };
-  let [, , data] = await httpProxy(url, options);
+  let [status, , data] = await httpProxy(url, options);
   if (Buffer.isBuffer(data)) {
     try {
       data = JSON.parse(Buffer.from(data).toString());
@@ -104,7 +104,9 @@ export async function cachedRequest(url, duration = 5, ua = "homepage") {
       data = Buffer.from(data).toString();
     }
   }
-  cache.put(url, data, duration * 1000 * 60);
+  if (status >= 200 && status < 300 && !data?.error) {
+    cache.put(url, data, duration * 1000 * 60);
+  }
   return data;
 }
 
@@ -252,24 +254,35 @@ function getAgent(protocol, disableIpv6) {
 export async function httpProxy(url, params = {}) {
   const constructedUrl = new URL(url);
   const disableIpv6 = process.env.HOMEPAGE_PROXY_DISABLE_IPV6 === "true";
-  let request = null;
-  if (constructedUrl.protocol === "https:") {
-    request = httpsRequest(constructedUrl, {
-      agent: getAgent(constructedUrl.protocol, disableIpv6),
+
+  const makeRequest = (forceIpv4 = false) => {
+    const agent = getAgent(constructedUrl.protocol, disableIpv6 || forceIpv4);
+    if (constructedUrl.protocol === "https:") {
+      return httpsRequest(constructedUrl, {
+        agent,
+        ...params,
+      });
+    }
+    return httpRequest(constructedUrl, {
+      agent,
       ...params,
     });
-  } else {
-    request = httpRequest(constructedUrl, {
-      agent: getAgent(constructedUrl.protocol, disableIpv6),
-      ...params,
-    });
-  }
+  };
 
   try {
-    const [status, contentType, data, responseHeaders] = await request;
+    const [status, contentType, data, responseHeaders] = await makeRequest(false);
     return [status, contentType, data, responseHeaders, params];
   } catch (err) {
     const rawError = Array.isArray(err) ? err[1] : err;
+    if (rawError?.code === "ECONNRESET" || rawError?.code === "ETIMEDOUT") {
+      try {
+        const [status, contentType, data, responseHeaders] = await makeRequest(true);
+        return [status, contentType, data, responseHeaders, params];
+      } catch (retryErr) {
+        err = retryErr;
+      }
+    }
+    const finalError = Array.isArray(err) ? err[1] : err;
     logger.error(
       "Error calling %s//%s%s%s...",
       constructedUrl.protocol,
@@ -283,9 +296,9 @@ export async function httpProxy(url, params = {}) {
       "application/json",
       {
         error: {
-          message: rawError?.message ?? "Unknown error",
+          message: finalError?.message ?? "Unknown error",
           url: sanitizeErrorURL(url),
-          rawError,
+          rawError: finalError,
         },
       },
       null,

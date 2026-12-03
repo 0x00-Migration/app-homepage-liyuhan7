@@ -2,7 +2,36 @@ import * as yaml from "js-yaml";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 
-const CONFIG_FILES = ["services.yaml", "bookmarks.yaml", "widgets.yaml", "settings.yaml"];
+const CONFIG_FILES = [
+  { name: "services.yaml", label: "services.yaml — Services & live widgets" },
+  { name: "bookmarks.yaml", label: "bookmarks.yaml — Bookmark groups" },
+  { name: "widgets.yaml", label: "widgets.yaml — Information bar widgets" },
+  { name: "settings.yaml", label: "settings.yaml — Layout, tabs & appearance" },
+  { name: "docker.yaml", label: "docker.yaml — Docker hosts & sockets" },
+  { name: "kubernetes.yaml", label: "kubernetes.yaml — Kubernetes cluster" },
+  { name: "proxmox.yaml", label: "proxmox.yaml — Proxmox VE API" },
+  { name: "custom.css", label: "custom.css — Custom stylesheet" },
+  { name: "custom.js", label: "custom.js — Custom JavaScript" },
+];
+
+const ASSET_CATEGORIES = [
+  { id: "icons", label: "Icons (/api/dopame/assets/icons/...)" },
+  { id: "images", label: "Wallpapers (/api/dopame/assets/images/...)" },
+];
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function sanitizeAssetFilename(rawName) {
+  const cleaned = String(rawName || "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/[^A-Za-z0-9._-]/g, "");
+  return cleaned.replace(/^\.+/, "");
+}
 
 const PROVIDER_NAME_MAP = {
   bing: "Bing",
@@ -53,10 +82,16 @@ export default function DopameBridge() {
   const { mutate } = useSWRConfig();
 
   const [isOpen, setIsOpen] = useState(false);
+  const [activeModalTab, setActiveModalTab] = useState("configs");
   const [configDir, setConfigDir] = useState("");
+  const [assetsDir, setAssetsDir] = useState("");
   const [files, setFiles] = useState({});
-  const [selectedFile, setSelectedFile] = useState("bookmarks.yaml");
+  const [selectedFile, setSelectedFile] = useState("services.yaml");
   const [editorContent, setEditorContent] = useState("");
+  const [envContent, setEnvContent] = useState("");
+  const [assets, setAssets] = useState({ icons: [], images: [] });
+  const [assetCategory, setAssetCategory] = useState("icons");
+  const [uploadingAsset, setUploadingAsset] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
@@ -146,6 +181,23 @@ export default function DopameBridge() {
     [showToast],
   );
 
+  const loadAssets = useCallback(async () => {
+    try {
+      const response = await fetch("/api/dopame/assets");
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || `HTTP ${response.status}`);
+      }
+      setAssetsDir(data.assetsDir || "");
+      setAssets({
+        icons: Array.isArray(data.icons) ? data.icons : [],
+        images: Array.isArray(data.images) ? data.images : [],
+      });
+    } catch (err) {
+      setErrorMessage(err?.message || "Failed to load custom assets.");
+    }
+  }, []);
+
   const loadConfigFiles = useCallback(
     async (fileToSelect) => {
       setLoading(true);
@@ -160,8 +212,10 @@ export default function DopameBridge() {
         const nextFiles = data.files || {};
         const activeFile = fileToSelect || selectedFile;
         setConfigDir(data.configDir || "");
+        if (data.assetsDir) setAssetsDir(data.assetsDir);
         setFiles(nextFiles);
         setEditorContent(nextFiles[activeFile] ?? "");
+        setEnvContent(nextFiles[".env"] ?? "");
       } catch (err) {
         setErrorMessage(err?.message || "Failed to load configuration files.");
       } finally {
@@ -174,7 +228,8 @@ export default function DopameBridge() {
   const handleOpenEditor = useCallback(() => {
     setIsOpen(true);
     loadConfigFiles(selectedFile);
-  }, [loadConfigFiles, selectedFile]);
+    loadAssets();
+  }, [loadAssets, loadConfigFiles, selectedFile]);
 
   const handleCloseEditor = useCallback(() => {
     setIsOpen(false);
@@ -194,6 +249,8 @@ export default function DopameBridge() {
   );
 
   const handleSaveConfig = useCallback(async () => {
+    const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
+    const targetContent = activeModalTab === "env" ? envContent : editorContent;
     setSaving(true);
     setErrorMessage("");
     setStatusMessage("");
@@ -201,14 +258,14 @@ export default function DopameBridge() {
       const response = await fetch("/api/dopame/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ file: selectedFile, content: editorContent }),
+        body: JSON.stringify({ file: targetFile, content: targetContent }),
       });
       const data = await response.json();
       if (!response.ok) {
         throw new Error(data?.error || `HTTP ${response.status}`);
       }
-      setFiles((prev) => ({ ...prev, [selectedFile]: editorContent }));
-      setStatusMessage(`Saved ${selectedFile}. Reloading dashboard...`);
+      setFiles((prev) => ({ ...prev, [targetFile]: targetContent }));
+      setStatusMessage(`Saved ${targetFile}. Reloading dashboard...`);
       await fetch("/api/revalidate").catch(() => null);
       await Promise.all([
         mutate("/api/services"),
@@ -224,7 +281,77 @@ export default function DopameBridge() {
     } finally {
       setSaving(false);
     }
-  }, [editorContent, mutate, selectedFile]);
+  }, [activeModalTab, editorContent, envContent, mutate, selectedFile]);
+
+  const handleUploadAsset = useCallback(
+    async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+
+      const safeName = sanitizeAssetFilename(file.name);
+      if (!safeName) {
+        setErrorMessage("Invalid filename.");
+        return;
+      }
+
+      setUploadingAsset(true);
+      setErrorMessage("");
+      setStatusMessage("");
+      try {
+        const dataUrl = await new Promise((resolvePromise, rejectPromise) => {
+          const reader = new FileReader();
+          reader.onload = () => resolvePromise(String(reader.result || ""));
+          reader.onerror = () => rejectPromise(new Error("Failed to read selected file."));
+          reader.readAsDataURL(file);
+        });
+
+        const response = await fetch("/api/dopame/assets", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            category: assetCategory,
+            name: safeName,
+            dataBase64: dataUrl,
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data?.error || `HTTP ${response.status}`);
+        }
+        setStatusMessage(`Uploaded ${data.asset.url}`);
+        await loadAssets();
+      } catch (err) {
+        setErrorMessage(err?.message || "Failed to upload asset.");
+      } finally {
+        setUploadingAsset(false);
+      }
+    },
+    [assetCategory, loadAssets],
+  );
+
+  const handleDeleteAsset = useCallback(
+    async (category, name) => {
+      setErrorMessage("");
+      setStatusMessage("");
+      try {
+        const response = await fetch("/api/dopame/assets", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ category, name }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data?.error || `HTTP ${response.status}`);
+        }
+        setStatusMessage(`Deleted ${category}/${name}`);
+        await loadAssets();
+      } catch (err) {
+        setErrorMessage(err?.message || "Failed to delete asset.");
+      }
+    },
+    [loadAssets],
+  );
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -375,6 +502,7 @@ export default function DopameBridge() {
               name: service.name,
               href: service.href || null,
               description: service.description || null,
+              widgetType: service.widget?.type ?? service.widgets?.[0]?.type ?? null,
               siteMonitor: service.siteMonitor || null,
               siteMonitorStatus: statusMap.get(`${group.name}::${service.name}`) ?? null,
             })),
@@ -580,7 +708,7 @@ export default function DopameBridge() {
   return (
     <>
       <div className="fixed bottom-6 inset-x-0 z-40 pointer-events-none">
-        <div className="container mx-auto px-8 flex justify-start">
+        <div className="container mx-auto px-8 flex items-center justify-center gap-2">
           <button
             type="button"
             aria-label="Edit Config"
@@ -592,6 +720,24 @@ export default function DopameBridge() {
               <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             <span>Edit Config</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Quick Launch"
+            onClick={(event) => {
+              event.stopPropagation();
+              window.dispatchEvent(new CustomEvent("dopame:quicklaunch"));
+            }}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md border border-theme-400/30 bg-white/75 text-theme-900 hover:bg-white/95 dark:bg-white/10 dark:text-white/90 dark:border-white/15 dark:hover:bg-white/20 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+          >
+            <svg className="w-3.5 h-3.5 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
+            </svg>
+            <span>Quick Launch</span>
+            <kbd className="ml-0.5 rounded px-1 py-0.2 bg-black/10 dark:bg-white/10 text-[10px] font-mono opacity-75">
+              Ctrl+K
+            </kbd>
           </button>
         </div>
       </div>
@@ -626,15 +772,16 @@ export default function DopameBridge() {
           role="dialog"
           aria-modal="true"
           aria-label="Edit Homepage Configuration"
+          data-dopame-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
         >
           <div className="w-full max-w-3xl rounded-xl shadow-2xl border border-white/15 bg-white/95 dark:bg-slate-900/95 text-theme-900 dark:text-theme-100 flex flex-col max-h-[90vh]">
             <div className="flex items-center justify-between px-4 py-3 border-b border-theme-200 dark:border-white/10">
               <div>
                 <h2 className="text-sm font-semibold">Edit Homepage Configuration</h2>
-                {configDir && (
+                {(activeModalTab === "assets" ? assetsDir : configDir) && (
                   <p className="text-xs text-theme-500 dark:text-theme-400 font-mono truncate max-w-xl">
-                    {configDir}
+                    {activeModalTab === "assets" ? assetsDir : configDir}
                   </p>
                 )}
               </div>
@@ -648,42 +795,191 @@ export default function DopameBridge() {
               </button>
             </div>
 
-            <div className="p-4 flex flex-col gap-3 overflow-y-auto">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <label htmlFor="dopame-config-file" className="text-xs font-medium shrink-0">
-                  Configuration File
-                </label>
-                <select
-                  id="dopame-config-file"
-                  aria-label="Configuration File"
-                  value={selectedFile}
-                  onChange={handleSelectFile}
-                  disabled={loading || saving}
-                  className="rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100"
+            <div
+              role="tablist"
+              aria-label="Configuration sections"
+              className="flex items-center gap-1 px-4 pt-3 border-b border-theme-200 dark:border-white/10"
+            >
+              {[
+                { id: "configs", label: "Config Files (9)" },
+                { id: "env", label: "Variables (.env)" },
+                { id: "assets", label: "Assets (Icons & Wallpapers)" },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeModalTab === tab.id}
+                  onClick={() => {
+                    setActiveModalTab(tab.id);
+                    setErrorMessage("");
+                    setStatusMessage("");
+                  }}
+                  className={`px-3 py-2 text-xs font-medium rounded-t-md border-b-2 transition-colors cursor-pointer ${
+                    activeModalTab === tab.id
+                      ? "border-sky-400 text-sky-600 dark:text-sky-300 bg-theme-100/60 dark:bg-white/5"
+                      : "border-transparent text-theme-600 dark:text-theme-400 hover:text-theme-900 dark:hover:text-theme-100"
+                  }`}
                 >
-                  {CONFIG_FILES.map((file) => (
-                    <option key={file} value={file}>
-                      {file}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
-              <div className="flex flex-col gap-1">
-                <label htmlFor="dopame-config-content" className="text-xs font-medium">
-                  YAML Content
-                </label>
-                <textarea
-                  id="dopame-config-content"
-                  aria-label="YAML Content"
-                  value={editorContent}
-                  onChange={(e) => setEditorContent(e.target.value)}
-                  rows={16}
-                  spellCheck={false}
-                  disabled={loading || saving}
-                  className="w-full rounded-md border border-theme-300 dark:border-white/15 bg-theme-50 dark:bg-slate-950 p-3 font-mono text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
-                />
-              </div>
+            <div className="p-4 flex flex-col gap-3 overflow-y-auto">
+              {activeModalTab === "configs" && (
+                <>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <label htmlFor="dopame-config-file" className="text-xs font-medium shrink-0">
+                      Configuration File
+                    </label>
+                    <select
+                      id="dopame-config-file"
+                      aria-label="Configuration File"
+                      value={selectedFile}
+                      onChange={handleSelectFile}
+                      disabled={loading || saving}
+                      className="rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100"
+                    >
+                      {CONFIG_FILES.map((file) => (
+                        <option key={file.name} value={file.name}>
+                          {file.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="dopame-config-content" className="text-xs font-medium">
+                      {selectedFile.endsWith(".yaml") ? "YAML Content" : `File Content (${selectedFile})`}
+                    </label>
+                    <textarea
+                      id="dopame-config-content"
+                      aria-label="YAML Content"
+                      value={editorContent}
+                      onChange={(e) => setEditorContent(e.target.value)}
+                      rows={16}
+                      spellCheck={false}
+                      disabled={loading || saving}
+                      className="w-full rounded-md border border-theme-300 dark:border-white/15 bg-theme-50 dark:bg-slate-950 p-3 font-mono text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+                    />
+                  </div>
+                </>
+              )}
+
+              {activeModalTab === "env" && (
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs text-theme-600 dark:text-theme-400">
+                    Define <code className="font-mono">HOMEPAGE_VAR_*</code> variables below and reference them in any
+                    YAML file via <code className="font-mono">{"{{HOMEPAGE_VAR_*}}"}</code>. Stored locally in{" "}
+                    <code className="font-mono">ACDE_APP_DATA/config/.env</code>.
+                  </p>
+                  <label htmlFor="dopame-env-content" className="text-xs font-medium">
+                    Environment Variables (.env)
+                  </label>
+                  <textarea
+                    id="dopame-env-content"
+                    aria-label="Environment Variables"
+                    value={envContent}
+                    onChange={(e) => setEnvContent(e.target.value)}
+                    rows={15}
+                    spellCheck={false}
+                    disabled={loading || saving}
+                    className="w-full rounded-md border border-theme-300 dark:border-white/15 bg-theme-50 dark:bg-slate-950 p-3 font-mono text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+                  />
+                </div>
+              )}
+
+              {activeModalTab === "assets" && (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label htmlFor="dopame-asset-category" className="text-xs font-medium">
+                        Category
+                      </label>
+                      <select
+                        id="dopame-asset-category"
+                        aria-label="Asset Category"
+                        value={assetCategory}
+                        onChange={(e) => setAssetCategory(e.target.value)}
+                        disabled={uploadingAsset}
+                        className="rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100"
+                      >
+                        {ASSET_CATEGORIES.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 cursor-pointer">
+                      <span>{uploadingAsset ? "Uploading..." : "Upload File"}</span>
+                      <input
+                        type="file"
+                        accept=".png,.jpg,.jpeg,.webp,.gif,.svg,.ico"
+                        onChange={handleUploadAsset}
+                        disabled={uploadingAsset}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+
+                  <p className="text-xs text-theme-600 dark:text-theme-400">
+                    Use uploaded URLs directly in <code className="font-mono">services.yaml</code> (
+                    <code className="font-mono">icon: /api/dopame/assets/icons/...</code>) or{" "}
+                    <code className="font-mono">settings.yaml</code> (
+                    <code className="font-mono">background.image: /api/dopame/assets/images/...</code>).
+                  </p>
+
+                  <div className="flex flex-col gap-2 max-h-72 overflow-y-auto">
+                    {(assets[assetCategory] || []).length === 0 ? (
+                      <div className="rounded-md border border-dashed border-theme-300 dark:border-white/15 p-6 text-center text-xs text-theme-500 dark:text-theme-400">
+                        No custom {assetCategory} uploaded yet.
+                      </div>
+                    ) : (
+                      (assets[assetCategory] || []).map((asset) => (
+                        <div
+                          key={`${asset.category}/${asset.name}`}
+                          className="flex items-center justify-between gap-3 rounded-md border border-theme-200 dark:border-white/10 bg-theme-50/70 dark:bg-white/5 px-3 py-2"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img
+                              src={asset.url}
+                              alt={asset.name}
+                              className="w-8 h-8 rounded object-cover bg-black/20 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium truncate">{asset.name}</div>
+                              <div className="text-[11px] font-mono text-theme-500 dark:text-theme-400 truncate">
+                                {asset.url} ({formatBytes(asset.size)})
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText?.(asset.url).catch(() => null);
+                                setStatusMessage(`Copied ${asset.url}`);
+                              }}
+                              className="rounded px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
+                            >
+                              Copy URL
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAsset(asset.category, asset.name)}
+                              className="rounded px-2 py-1 text-[11px] font-medium border border-rose-400/40 text-rose-600 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
 
               {errorMessage && (
                 <div
@@ -707,8 +1003,8 @@ export default function DopameBridge() {
             <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-theme-200 dark:border-white/10">
               <button
                 type="button"
-                onClick={() => loadConfigFiles(selectedFile)}
-                disabled={loading || saving}
+                onClick={() => (activeModalTab === "assets" ? loadAssets() : loadConfigFiles(selectedFile))}
+                disabled={loading || saving || uploadingAsset}
                 className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
                 Reload
@@ -716,19 +1012,21 @@ export default function DopameBridge() {
               <button
                 type="button"
                 onClick={handleCloseEditor}
-                disabled={saving}
+                disabled={saving || uploadingAsset}
                 className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                onClick={handleSaveConfig}
-                disabled={loading || saving}
-                className="rounded-md px-3.5 py-1.5 text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
-              >
-                {saving ? "Saving..." : "Save Config"}
-              </button>
+              {activeModalTab !== "assets" && (
+                <button
+                  type="button"
+                  onClick={handleSaveConfig}
+                  disabled={loading || saving}
+                  className="rounded-md px-3.5 py-1.5 text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                >
+                  {saving ? "Saving..." : activeModalTab === "env" ? "Save Variables" : "Save Config"}
+                </button>
+              )}
             </div>
           </div>
         </div>

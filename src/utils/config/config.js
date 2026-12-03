@@ -11,7 +11,79 @@ const homepageFilePrefix = "HOMEPAGE_FILE_";
 
 const DEFAULT_SKELETON_CONTENTS = {
   "services.yaml": `---
-- Dopame Ecosystem:
+- Live Services:
+    - npmmirror Registry:
+        icon: /icons/npm.svg
+        href: https://npmmirror.com/
+        description: Live npmmirror package registry metrics
+        siteMonitor: https://npmmirror.com
+        widget:
+          type: customapi
+          url: https://registry.npmmirror.com/
+          refreshInterval: 30000
+          mappings:
+            - field: doc_count
+              label: Packages
+              format: number
+            - field: download.today
+              label: Today DL
+              format: number
+    - GitHub Status:
+        icon: /icons/github.svg
+        href: https://www.githubstatus.com/
+        description: Real-time GitHub infrastructure & incident monitor
+        siteMonitor: https://www.githubstatus.com
+        widget:
+          type: customapi
+          url: https://www.githubstatus.com/api/v2/summary.json
+          refreshInterval: 60000
+          mappings:
+            - field: status.indicator
+              label: Status
+              remap:
+                - value: none
+                  to: Operational
+                - value: minor
+                  to: Degraded
+                - value: major
+                  to: Outage
+                - value: critical
+                  to: Critical
+            - field: components
+              label: Services
+              format: size
+            - field: incidents
+              label: Incidents
+              format: size
+    - Cloudflare Status:
+        icon: /icons/cloudflare.svg
+        href: https://www.cloudflarestatus.com/
+        description: Real-time Cloudflare edge network status
+        siteMonitor: https://www.cloudflarestatus.com
+        widget:
+          type: customapi
+          url: https://www.cloudflarestatus.com/api/v2/summary.json
+          refreshInterval: 60000
+          mappings:
+            - field: status.indicator
+              label: Status
+              remap:
+                - value: none
+                  to: Operational
+                - value: minor
+                  to: Degraded
+                - value: major
+                  to: Outage
+                - value: critical
+                  to: Critical
+            - field: components
+              label: Services
+              format: size
+            - field: incidents
+              label: Incidents
+              format: size
+
+- Dopame & Docs:
     - 0x00 Community:
         icon: /icons/dopame-community.svg
         href: https://0x00.community/
@@ -28,22 +100,36 @@ const DEFAULT_SKELETON_CONTENTS = {
         description: Official Homepage configuration & widget reference
         siteMonitor: https://gethomepage.dev
 
-- Developer & Web:
-    - Bing:
-        icon: /icons/bing.svg
-        href: https://www.bing.com/
-        description: Web search and live suggestion service
-        siteMonitor: https://www.bing.com
-    - npmmirror:
-        icon: /icons/npm.svg
-        href: https://npmmirror.com/
-        description: Fast npm package registry & mirror status
-        siteMonitor: https://npmmirror.com
-    - Gitee:
-        icon: /icons/gitee.svg
-        href: https://gitee.com/
-        description: Git code hosting and open-source repositories
-        siteMonitor: https://gitee.com
+- Developer Feeds:
+    - Next.js Blog:
+        icon: /icons/nextjs.svg
+        href: https://nextjs.org/blog
+        description: Latest Next.js releases and engineering posts
+        widget:
+          type: feed
+          url: https://nextjs.org/feed.xml
+          maxItems: 5
+          images: false
+    - Node.js Blog:
+        icon: /icons/nodejs.svg
+        href: https://nodejs.org/en/blog
+        description: Official Node.js releases and security updates
+        widget:
+          type: feed
+          url: https://nodejs.org/en/feed/blog.xml
+          maxItems: 5
+          images: false
+
+- Schedule:
+    - Calendar:
+        icon: /icons/calendar.svg
+        description: Monthly schedule & iCal / *arr integrations
+        widget:
+          type: calendar
+          firstDayInWeek: monday
+          view: monthly
+          maxEvents: 10
+          showTime: true
 `,
   "bookmarks.yaml": `---
 - Community & Docs:
@@ -73,12 +159,22 @@ const DEFAULT_SKELETON_CONTENTS = {
     cpu: true
     memory: true
     disk: /
+    uptime: true
+
+- openmeteo:
+    label: Shanghai
+    latitude: 31.2304
+    longitude: 121.4737
+    units: metric
+    cache: 15
 
 - datetime:
-    text_size: xl
+    text_size: lg
     format:
-      timeStyle: short
-      dateStyle: medium
+      month: short
+      day: numeric
+      hour: 2-digit
+      minute: 2-digit
 
 - search:
     provider: [bing, baidu, duckduckgo, google]
@@ -87,11 +183,15 @@ const DEFAULT_SKELETON_CONTENTS = {
 `,
   "settings.yaml": `---
 title: Homepage
-theme: dark
-color: slate
+# Uncomment theme or color below to lock them; leave omitted to keep the footer Theme/Color toggles enabled.
+# theme: dark
+# color: slate
 headerStyle: boxedWidgets
 cardBlur: md
+blockStyle: refined
 hideVersion: true
+quicklaunch:
+  searchDescriptions: true
 background:
   image: /images/backdrop.jpg
   blur: sm
@@ -99,22 +199,69 @@ background:
   brightness: 55
   opacity: 65
 layout:
-  Dopame Ecosystem:
+  Live Services:
+    tab: Dashboard
     style: row
     columns: 3
-  Developer & Web:
+  Dopame & Docs:
+    tab: Dashboard
     style: row
     columns: 3
   Community & Docs:
+    tab: Dashboard
     style: row
     columns: 3
   Tools & Search:
+    tab: Dashboard
     style: row
     columns: 3
+  Developer Feeds:
+    tab: Feeds & Calendar
+    style: row
+    columns: 2
+  Schedule:
+    tab: Feeds & Calendar
+    style: row
+    columns: 1
 
 providers:
   openweathermap: openweathermapapikey
   weatherapi: weatherapiapikey
+`,
+  "docker.yaml": `---
+# For configuration options and examples, please see:
+# https://gethomepage.dev/configs/docker/
+
+# my-docker:
+#   socket: /var/run/docker.sock
+
+# remote-docker:
+#   host: 127.0.0.1
+#   port: 2375
+`,
+  "kubernetes.yaml": `---
+# For configuration options and examples, please see:
+# https://gethomepage.dev/configs/kubernetes/
+
+# mode: cluster
+`,
+  "proxmox.yaml": `---
+# For configuration options and examples, please see:
+# https://gethomepage.dev/configs/proxmox/
+
+# pve:
+#   url: https://proxmox.example.com:8006
+#   token: user@pam!tokenid
+#   secret: token-secret
+`,
+  "custom.css": `/* Custom CSS loaded by Homepage (/api/config/custom.css) */
+`,
+  "custom.js": `/* Custom JavaScript loaded by Homepage (/api/config/custom.js) */
+`,
+  ".env": `# Local Homepage environment variables (stored in ACDE_APP_DATA/config/.env)
+# Reference any HOMEPAGE_VAR_* entry in YAML files as {{HOMEPAGE_VAR_*}}.
+# Example:
+# HOMEPAGE_VAR_JELLYFIN_KEY=your-api-key
 `,
 };
 
@@ -139,6 +286,40 @@ export const CONF_DIR = process.env.HOMEPAGE_CONFIG_DIR
   : process.env.ACDE_APP_DATA
     ? join(process.env.ACDE_APP_DATA, "config")
     : join(process.cwd(), "config");
+
+export const ASSETS_DIR = process.env.HOMEPAGE_ASSETS_DIR
+  ? process.env.HOMEPAGE_ASSETS_DIR
+  : process.env.ACDE_APP_DATA
+    ? join(process.env.ACDE_APP_DATA, "assets")
+    : join(CONF_DIR, "assets");
+
+export const ENV_FILE = join(CONF_DIR, ".env");
+
+export function parseDotEnv(content) {
+  const vars = {};
+  if (typeof content !== "string") return vars;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIndex = line.indexOf("=");
+    if (eqIndex <= 0) continue;
+    const key = line.slice(0, eqIndex).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    let value = line.slice(eqIndex + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    ) {
+      value = value.slice(1, -1);
+    }
+    vars[key] = value;
+  }
+  return vars;
+}
+
+export function invalidateEnvCache() {
+  cache.del(cacheKey);
+}
 
 export default function checkAndCopyConfig(config) {
   // Ensure config directory exists
@@ -175,6 +356,10 @@ export default function checkAndCopyConfig(config) {
     return true;
   }
 
+  if (!config.endsWith(".yaml") && !config.endsWith(".yml")) {
+    return true;
+  }
+
   try {
     loadYaml(readFileSync(configYaml, "utf8"));
     return true;
@@ -186,8 +371,22 @@ export default function checkAndCopyConfig(config) {
 function getCachedEnvironmentVars() {
   let cachedVars = cache.get(cacheKey);
   if (!cachedVars) {
-    // initialize cache
-    cachedVars = Object.entries(process.env).filter(
+    // Merge local ACDE_APP_DATA/config/.env with process.env (process.env takes precedence)
+    const merged = {};
+    if (existsSync(/* turbopackIgnore: true */ ENV_FILE)) {
+      try {
+        const dotEnvVars = parseDotEnv(readFileSync(/* turbopackIgnore: true */ ENV_FILE, "utf8"));
+        Object.assign(merged, dotEnvVars);
+      } catch (err) {
+        console.warn(`Could not read ${ENV_FILE}: ${err.message}`);
+      }
+    }
+    for (const [key, value] of Object.entries(process.env)) {
+      if (key.includes(homepageVarPrefix) || key.includes(homepageFilePrefix)) {
+        merged[key] = value;
+      }
+    }
+    cachedVars = Object.entries(merged).filter(
       ([key]) => key.includes(homepageVarPrefix) || key.includes(homepageFilePrefix),
     );
     cache.put(cacheKey, cachedVars);

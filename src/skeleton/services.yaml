@@ -2,7 +2,79 @@
 # For configuration options and examples, please see:
 # https://gethomepage.dev/configs/services/
 
-- Dopame Ecosystem:
+- Live Services:
+    - npmmirror Registry:
+        icon: /icons/npm.svg
+        href: https://npmmirror.com/
+        description: Live npmmirror package registry metrics
+        siteMonitor: https://npmmirror.com
+        widget:
+          type: customapi
+          url: https://registry.npmmirror.com/
+          refreshInterval: 30000
+          mappings:
+            - field: doc_count
+              label: Packages
+              format: number
+            - field: download.today
+              label: Today DL
+              format: number
+    - GitHub Status:
+        icon: /icons/github.svg
+        href: https://www.githubstatus.com/
+        description: Real-time GitHub infrastructure & incident monitor
+        siteMonitor: https://www.githubstatus.com
+        widget:
+          type: customapi
+          url: https://www.githubstatus.com/api/v2/summary.json
+          refreshInterval: 60000
+          mappings:
+            - field: status.indicator
+              label: Status
+              remap:
+                - value: none
+                  to: Operational
+                - value: minor
+                  to: Degraded
+                - value: major
+                  to: Outage
+                - value: critical
+                  to: Critical
+            - field: components
+              label: Services
+              format: size
+            - field: incidents
+              label: Incidents
+              format: size
+    - Cloudflare Status:
+        icon: /icons/cloudflare.svg
+        href: https://www.cloudflarestatus.com/
+        description: Real-time Cloudflare edge network status
+        siteMonitor: https://www.cloudflarestatus.com
+        widget:
+          type: customapi
+          url: https://www.cloudflarestatus.com/api/v2/summary.json
+          refreshInterval: 60000
+          mappings:
+            - field: status.indicator
+              label: Status
+              remap:
+                - value: none
+                  to: Operational
+                - value: minor
+                  to: Degraded
+                - value: major
+                  to: Outage
+                - value: critical
+                  to: Critical
+            - field: components
+              label: Services
+              format: size
+            - field: incidents
+              label: Incidents
+              format: size
+
+- Dopame & Docs:
     - 0x00 Community:
         icon: /icons/dopame-community.svg
         href: https://0x00.community/
@@ -19,19 +91,33 @@
         description: Official Homepage configuration & widget reference
         siteMonitor: https://gethomepage.dev
 
-- Developer & Web:
-    - Bing:
-        icon: /icons/bing.svg
-        href: https://www.bing.com/
-        description: Web search and live suggestion service
-        siteMonitor: https://www.bing.com
-    - npmmirror:
-        icon: /icons/npm.svg
-        href: https://npmmirror.com/
-        description: Fast npm package registry & mirror status
-        siteMonitor: https://npmmirror.com
-    - Gitee:
-        icon: /icons/gitee.svg
-        href: https://gitee.com/
-        description: Git code hosting and open-source repositories
-        siteMonitor: https://gitee.com
+- Developer Feeds:
+    - Next.js Blog:
+        icon: /icons/nextjs.svg
+        href: https://nextjs.org/blog
+        description: Latest Next.js releases and engineering posts
+        widget:
+          type: feed
+          url: https://nextjs.org/feed.xml
+          maxItems: 5
+          images: false
+    - Node.js Blog:
+        icon: /icons/nodejs.svg
+        href: https://nodejs.org/en/blog
+        description: Official Node.js releases and security updates
+        widget:
+          type: feed
+          url: https://nodejs.org/en/feed/blog.xml
+          maxItems: 5
+          images: false
+
+- Schedule:
+    - Calendar:
+        icon: /icons/calendar.svg
+        description: Monthly schedule & iCal / *arr integrations
+        widget:
+          type: calendar
+          firstDayInWeek: monday
+          view: monthly
+          maxEvents: 10
+          showTime: true

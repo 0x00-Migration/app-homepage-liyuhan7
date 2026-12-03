@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="cf-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB923C"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#cf-bg)"/>
+  <path d="M21 43H44.5C48.09 43 51 40.09 51 36.5C51 33.24 48.59 30.55 45.45 30.08C44.52 24.92 40.01 21 34.58 21C29.48 21 25.19 24.46 23.95 29.16C23.48 29.06 23 29 22.5 29C18.36 29 15 32.36 15 36.5C15 40.09 17.69 43 21 43Z" fill="#FFFFFF"/>
+</svg>

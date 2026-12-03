@@ -6,12 +6,22 @@
     cpu: true
     memory: true
     disk: /
+    uptime: true
+
+- openmeteo:
+    label: Shanghai
+    latitude: 31.2304
+    longitude: 121.4737
+    units: metric
+    cache: 15
 
 - datetime:
-    text_size: xl
+    text_size: lg
     format:
-      timeStyle: short
-      dateStyle: medium
+      month: short
+      day: numeric
+      hour: 2-digit
+      minute: 2-digit
 
 - search:
     provider: [bing, baidu, duckduckgo, google]

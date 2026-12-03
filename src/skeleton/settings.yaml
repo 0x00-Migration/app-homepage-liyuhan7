@@ -3,11 +3,15 @@
 # https://gethomepage.dev/configs/settings/
 
 title: Homepage
-theme: dark
-color: slate
+# Uncomment theme or color below to lock them; leave omitted to keep the footer Theme/Color toggles enabled.
+# theme: dark
+# color: slate
 headerStyle: boxedWidgets
 cardBlur: md
+blockStyle: refined
 hideVersion: true
+quicklaunch:
+  searchDescriptions: true
 background:
   image: /images/backdrop.jpg
   blur: sm
@@ -15,18 +19,30 @@ background:
   brightness: 55
   opacity: 65
 layout:
-  Dopame Ecosystem:
+  Live Services:
+    tab: Dashboard
     style: row
     columns: 3
-  Developer & Web:
+  Dopame & Docs:
+    tab: Dashboard
     style: row
     columns: 3
   Community & Docs:
+    tab: Dashboard
     style: row
     columns: 3
   Tools & Search:
+    tab: Dashboard
     style: row
     columns: 3
+  Developer Feeds:
+    tab: Feeds & Calendar
+    style: row
+    columns: 2
+  Schedule:
+    tab: Feeds & Calendar
+    style: row
+    columns: 1
 
 providers:
   openweathermap: openweathermapapikey
