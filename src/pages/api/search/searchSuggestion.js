@@ -34,13 +34,18 @@ async function handler(req, res) {
     return res.json([query, []]); // Responde with the same array format but with no suggestions.
   }
 
-  return res.send(
-    await cachedRequest(
-      `${provider.suggestionUrl}${encodeURIComponent(query)}`,
-      5,
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-    ),
+  const result = await cachedRequest(
+    `${provider.suggestionUrl}${encodeURIComponent(query)}`,
+    5,
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+    { timeout: 4000, silentErrors: true },
   );
+
+  if (!result || (typeof result === "object" && !Array.isArray(result) && result.error)) {
+    return res.json([query, []]);
+  }
+
+  return res.send(result);
 }
 
 export default withAuth(handler);

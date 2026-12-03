@@ -1,5 +1,8 @@
 import dns from "node:dns";
+import nodeHttp from "node:http";
+import nodeHttps from "node:https";
 import net from "node:net";
+import tls from "node:tls";
 import { createUnzip, constants as zlibConstants } from "node:zlib";
 
 import { http, https } from "follow-redirects";
@@ -8,6 +11,7 @@ import cache from "memory-cache";
 import { sanitizeErrorURL } from "./api-helpers";
 import { addCookieToJar, setCookieHeader } from "./cookie-jar";
 
+import { getDotEnvVars } from "utils/config/config";
 import createLogger from "utils/logger";
 
 const logger = createLogger("httpProxy");
@@ -62,6 +66,14 @@ function handleRequest(requestor, url, params) {
       });
     });
 
+    if (params?.timeout > 0) {
+      request.setTimeout(params.timeout, () => {
+        const timeoutErr = new Error(`Request timed out after ${params.timeout}ms`);
+        timeoutErr.code = "ETIMEDOUT";
+        request.destroy(timeoutErr);
+      });
+    }
+
     request.on("error", (error) => {
       reject([500, error]);
     });
@@ -82,7 +94,7 @@ export function httpRequest(url, params) {
   return handleRequest(http, url, params);
 }
 
-export async function cachedRequest(url, duration = 5, ua = "homepage") {
+export async function cachedRequest(url, duration = 5, ua = "homepage", extraOptions = {}) {
   const cached = cache.get(url);
 
   if (cached) {
@@ -90,9 +102,11 @@ export async function cachedRequest(url, duration = 5, ua = "homepage") {
   }
 
   const options = {
+    ...extraOptions,
     headers: {
       "User-Agent": ua,
       Accept: "application/json",
+      ...(extraOptions.headers || {}),
     },
   };
   let [status, , data] = await httpProxy(url, options);
@@ -229,11 +243,110 @@ function homepageDNSLookupFn() {
 const homepageLookup = homepageDNSLookupFn();
 const agentCache = new Map();
 
-function getAgent(protocol, disableIpv6) {
-  const cacheKey = `${protocol}:${disableIpv6 ? "ipv4" : "auto"}`;
+class HttpsConnectProxyAgent extends nodeHttps.Agent {
+  constructor(proxyUrl) {
+    super({ keepAlive: false, rejectUnauthorized: false });
+    this.proxyUrl = new URL(proxyUrl);
+  }
+
+  createConnection(options, callback) {
+    const targetHost = options.host || options.hostname;
+    const targetPort = options.port || 443;
+    const headers = { Host: `${targetHost}:${targetPort}` };
+    if (this.proxyUrl.username || this.proxyUrl.password) {
+      const auth = Buffer.from(
+        `${decodeURIComponent(this.proxyUrl.username)}:${decodeURIComponent(this.proxyUrl.password)}`,
+      ).toString("base64");
+      headers["Proxy-Authorization"] = `Basic ${auth}`;
+    }
+
+    const proxyReq = nodeHttp.request({
+      host: this.proxyUrl.hostname,
+      port: Number(this.proxyUrl.port) || (this.proxyUrl.protocol === "https:" ? 443 : 80),
+      method: "CONNECT",
+      path: `${targetHost}:${targetPort}`,
+      headers,
+    });
+
+    proxyReq.on("connect", (res, socket) => {
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        callback(new Error(`Proxy CONNECT failed with HTTP ${res.statusCode}`));
+        return;
+      }
+      const tlsSocket = tls.connect({
+        socket,
+        servername: options.servername || targetHost,
+        rejectUnauthorized: false,
+      });
+      callback(null, tlsSocket);
+    });
+
+    proxyReq.on("error", (err) => {
+      callback(err);
+    });
+
+    proxyReq.end();
+  }
+}
+
+function shouldBypassProxy(hostname, noProxyValue) {
+  const host = (hostname || "").toLowerCase();
+  if (!host || host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host === "acde.local") {
+    return true;
+  }
+  if (!noProxyValue) return false;
+  for (const rawEntry of String(noProxyValue).split(",")) {
+    const entry = rawEntry.trim().toLowerCase().replace(/:\d+$/, "");
+    if (!entry) continue;
+    if (entry === "*") return true;
+    const bare = entry.startsWith(".") ? entry.slice(1) : entry;
+    if (host === bare || host.endsWith(`.${bare}`)) return true;
+  }
+  return false;
+}
+
+function resolveProxyUrl(constructedUrl) {
+  if (constructedUrl.protocol !== "https:") return null;
+  const dotEnv = getDotEnvVars();
+  const noProxy = process.env.NO_PROXY || process.env.no_proxy || dotEnv.NO_PROXY || dotEnv.no_proxy || "";
+  if (shouldBypassProxy(constructedUrl.hostname, noProxy)) {
+    return null;
+  }
+  const raw =
+    process.env.HTTPS_PROXY ||
+    process.env.https_proxy ||
+    process.env.HTTP_PROXY ||
+    process.env.http_proxy ||
+    dotEnv.HTTPS_PROXY ||
+    dotEnv.https_proxy ||
+    dotEnv.HTTP_PROXY ||
+    dotEnv.http_proxy ||
+    "";
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function getAgent(protocol, disableIpv6, proxyUrl = null) {
+  const cacheKey = proxyUrl ? `proxy:${proxyUrl}` : `${protocol}:${disableIpv6 ? "ipv4" : "auto"}`;
   const cachedAgent = agentCache.get(cacheKey);
   if (cachedAgent) {
     return cachedAgent;
+  }
+
+  if (proxyUrl && protocol === "https:") {
+    const proxyAgent = new HttpsConnectProxyAgent(proxyUrl);
+    agentCache.set(cacheKey, proxyAgent);
+    return proxyAgent;
   }
 
   const agentOptions = {
@@ -254,43 +367,46 @@ function getAgent(protocol, disableIpv6) {
 export async function httpProxy(url, params = {}) {
   const constructedUrl = new URL(url);
   const disableIpv6 = process.env.HOMEPAGE_PROXY_DISABLE_IPV6 === "true";
+  const proxyUrl = resolveProxyUrl(constructedUrl);
+  const { silentErrors = false, ...requestParams } = params;
 
   const makeRequest = (forceIpv4 = false) => {
-    const agent = getAgent(constructedUrl.protocol, disableIpv6 || forceIpv4);
+    const agent = getAgent(constructedUrl.protocol, disableIpv6 || forceIpv4, proxyUrl);
     if (constructedUrl.protocol === "https:") {
       return httpsRequest(constructedUrl, {
         agent,
-        ...params,
+        ...requestParams,
       });
     }
     return httpRequest(constructedUrl, {
       agent,
-      ...params,
+      ...requestParams,
     });
   };
 
   try {
     const [status, contentType, data, responseHeaders] = await makeRequest(false);
-    return [status, contentType, data, responseHeaders, params];
+    return [status, contentType, data, responseHeaders, requestParams];
   } catch (err) {
     const rawError = Array.isArray(err) ? err[1] : err;
-    if (rawError?.code === "ECONNRESET" || rawError?.code === "ETIMEDOUT") {
+    if (!proxyUrl && rawError?.code === "ECONNRESET") {
       try {
         const [status, contentType, data, responseHeaders] = await makeRequest(true);
-        return [status, contentType, data, responseHeaders, params];
+        return [status, contentType, data, responseHeaders, requestParams];
       } catch (retryErr) {
         err = retryErr;
       }
     }
     const finalError = Array.isArray(err) ? err[1] : err;
-    logger.error(
+    const logFn = silentErrors ? logger.debug.bind(logger) : logger.error.bind(logger);
+    logFn(
       "Error calling %s//%s%s%s...",
       constructedUrl.protocol,
       constructedUrl.hostname,
       constructedUrl.port ? `:${constructedUrl.port}` : "",
       constructedUrl.pathname,
     );
-    if (err) logger.error(err);
+    if (err && !silentErrors) logger.error(err);
     return [
       500,
       "application/json",

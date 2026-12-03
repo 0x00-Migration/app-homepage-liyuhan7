@@ -262,6 +262,8 @@ providers:
 # Reference any HOMEPAGE_VAR_* entry in YAML files as {{HOMEPAGE_VAR_*}}.
 # Example:
 # HOMEPAGE_VAR_JELLYFIN_KEY=your-api-key
+# Optional outbound HTTPS proxy for widgets & search suggestions (localhost is always bypassed):
+# HTTPS_PROXY=http://127.0.0.1:7897
 `,
 };
 
@@ -317,9 +319,22 @@ export function parseDotEnv(content) {
   return vars;
 }
 
+export function getDotEnvVars() {
+  if (!existsSync(/* turbopackIgnore: true */ ENV_FILE)) {
+    return {};
+  }
+  try {
+    return parseDotEnv(readFileSync(/* turbopackIgnore: true */ ENV_FILE, "utf8"));
+  } catch (err) {
+    console.warn(`Could not read ${ENV_FILE}: ${err.message}`);
+    return {};
+  }
+}
+
 export function invalidateEnvCache() {
   cache.del(cacheKey);
 }
+
 
 export default function checkAndCopyConfig(config) {
   // Ensure config directory exists
