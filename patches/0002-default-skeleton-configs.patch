@@ -1,0 +1,100 @@
+diff --git a/src/skeleton/services.yaml b/src/skeleton/services.yaml
+index 39b3792..2ee951f 100644
+--- a/src/skeleton/services.yaml
++++ b/src/skeleton/services.yaml
+@@ -2,17 +2,22 @@
+ # For configuration options and examples, please see:
+ # https://gethomepage.dev/configs/services/
+ 
+-- My First Group:
+-    - My First Service:
+-        href: http://localhost/
+-        description: Homepage is awesome
++- Dopame Ecosystem:
++    - 0x00 Community:
++        href: https://0x00.community/
++        description: Dopame OS developer community and Star Hunter portal
++        siteMonitor: https://0x00.community
++    - Dopame Docs:
++        href: https://docs.dopame.ai/
++        description: Dopame OS documentation and acdev guides
++        siteMonitor: https://docs.dopame.ai
+ 
+-- My Second Group:
+-    - My Second Service:
+-        href: http://localhost/
+-        description: Homepage is the best
+-
+-- My Third Group:
+-    - My Third Service:
+-        href: http://localhost/
+-        description: Homepage is 😎
++- Developer Services:
++    - Bing:
++        href: https://www.bing.com/
++        description: Web search and live suggestion service
++        siteMonitor: https://www.bing.com
++    - GitHub:
++        href: https://github.com/
++        description: Source code hosting and upstream homepage repository
++        siteMonitor: https://github.com
+diff --git a/src/skeleton/bookmarks.yaml b/src/skeleton/bookmarks.yaml
+index 2b82ea7..e5daa2f 100644
+--- a/src/skeleton/bookmarks.yaml
++++ b/src/skeleton/bookmarks.yaml
+@@ -2,17 +2,18 @@
+ # For configuration options and examples, please see:
+ # https://gethomepage.dev/configs/bookmarks
+ 
+-- Developer:
+-    - Github:
++- Community & Docs:
++    - 0x00 Community:
++        - abbr: "00"
++          href: https://0x00.community/
++    - Dopame Docs:
++        - abbr: DD
++          href: https://docs.dopame.ai/
++
++- Tools & Search:
++    - GitHub:
+         - abbr: GH
+           href: https://github.com/
+-
+-- Social:
+-    - Reddit:
+-        - abbr: RE
+-          href: https://reddit.com/
+-
+-- Entertainment:
+-    - YouTube:
+-        - abbr: YT
+-          href: https://youtube.com/
++    - Bing:
++        - abbr: BG
++          href: https://www.bing.com/
+diff --git a/src/skeleton/widgets.yaml b/src/skeleton/widgets.yaml
+index b1cf0f5..e8104aa 100644
+--- a/src/skeleton/widgets.yaml
++++ b/src/skeleton/widgets.yaml
+@@ -8,5 +8,6 @@
+     disk: /
+ 
+ - search:
+-    provider: duckduckgo
++    provider: [bing, duckduckgo, baidu, google]
+     target: _blank
++    showSearchSuggestions: true
+diff --git a/src/skeleton/settings.yaml b/src/skeleton/settings.yaml
+index 2e828c0..2a44370 100644
+--- a/src/skeleton/settings.yaml
++++ b/src/skeleton/settings.yaml
+@@ -2,6 +2,8 @@
+ # For configuration options and examples, please see:
+ # https://gethomepage.dev/configs/settings/
+ 
++title: Homepage
++
+ providers:
+   openweathermap: openweathermapapikey
+   weatherapi: weatherapiapikey

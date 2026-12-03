@@ -1,0 +1,23 @@
+---
+# For configuration options and examples, please see:
+# https://gethomepage.dev/configs/services/
+
+- Dopame Ecosystem:
+    - 0x00 Community:
+        href: https://0x00.community/
+        description: Dopame OS developer community and Star Hunter portal
+        siteMonitor: https://0x00.community
+    - Dopame Docs:
+        href: https://docs.dopame.ai/
+        description: Dopame OS documentation and acdev guides
+        siteMonitor: https://docs.dopame.ai
+
+- Developer Services:
+    - Bing:
+        href: https://www.bing.com/
+        description: Web search and live suggestion service
+        siteMonitor: https://www.bing.com
+    - GitHub:
+        href: https://github.com/
+        description: Source code hosting and upstream homepage repository
+        siteMonitor: https://github.com

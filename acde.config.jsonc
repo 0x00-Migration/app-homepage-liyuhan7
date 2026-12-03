@@ -1,27 +1,116 @@
 {
   "$schema": "./acde.config.schema.json",
-  // A window app: a plain web page (index.html), with an optional backend in server.ts. System features come from
-  // acde:* modules (import { fs } from 'acde:fs'), granted by capabilities. For editor types write
-  // /// <reference types="@acde/api/app" /> (the app modules; shell modules are only for desktops and their own apps).
   "type": "app",
-  "id": "my-app",
-  "label": "My App",
-  // icon: a freedesktop icon name (application-x-executable, accessories-calculator …) or an .svg / .png in the project (like "icon.svg"),
-  // copied into the package at build time.
-  "icon": "application-x-executable",
-  "entry": "index.html",
-  // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user
-  // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
-  // "fs": { "roots": ["documents"] }
-  // (desktop, documents, downloads, music, pictures, videos).
-  "capabilities": {},
-  // optional: capabilities the app can run without; they are not imported statically but taken with
-  // await import('acde:<name>'), which rejects where the platform lacks them.
-  "optional": [],
-  // services: desktop services the app uses (import 'acde:<name>'); not the name of a system module.
-  "services": [],
-  // requests: the private requests the app accepts (another app calls open('my-app', { kind: '<name>' }));
-  // schemes: the URL schemes whose links it opens (lower case, without the colon).
-  "requests": [],
-  "schemes": []
+  "id": "homepage",
+  "label": "Homepage",
+  "icon": "public/apple-touch-icon.png",
+  "framework": "next",
+  "size": [1280, 800],
+  "capabilities": {
+    "openFiles": true
+  },
+  "actions": [
+    {
+      "name": "list_services",
+      "description": "Read configured service groups, service cards, and live siteMonitor HTTP status and latency.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "includeStatus": {
+            "type": "boolean",
+            "description": "Whether to probe live siteMonitor status and latency for each service (default true)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "list_bookmarks",
+      "description": "List all bookmark groups and bookmarks configured in bookmarks.yaml.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "search_suggestions",
+      "description": "Query search autocomplete suggestions via /api/search/searchSuggestion (default provider Bing).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query text to autocomplete."
+          },
+          "providerName": {
+            "type": "string",
+            "description": "Search provider name (Bing, DuckDuckGo, Baidu, or Google; default Bing)."
+          }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "get_system_resources",
+      "description": "Read host CPU usage, memory utilization, and disk usage via /api/widgets/resources.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "diskTarget": {
+            "type": "string",
+            "description": "Mount path of disk to query (default /)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "add_bookmark",
+      "description": "Add a new bookmark entry to ACDE_APP_DATA/config/bookmarks.yaml and persist it to disk.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "description": "Target bookmark group name (default Community & Docs)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name of the bookmark."
+          },
+          "href": {
+            "type": "string",
+            "description": "HTTP or HTTPS destination URL."
+          },
+          "abbr": {
+            "type": "string",
+            "description": "Optional short abbreviation (defaults to first 2 letters of name)."
+          },
+          "description": {
+            "type": "string",
+            "description": "Optional short bookmark description."
+          }
+        },
+        "required": ["name", "href"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "destructive": false
+      }
+    }
+  ]
 }

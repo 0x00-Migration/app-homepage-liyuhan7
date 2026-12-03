@@ -1,0 +1,90 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { join } from "path";
+
+import { withAllowedHost } from "utils/auth";
+import checkAndCopyConfig, { CONF_DIR } from "utils/config/config";
+import { invalidateDashboardData } from "utils/config/dashboard";
+import { loadYaml } from "utils/config/yaml";
+
+const ALLOWED_FILES = ["services.yaml", "bookmarks.yaml", "widgets.yaml", "settings.yaml"];
+
+async function handler(req, res) {
+  if (req.method === "GET") {
+    try {
+      const files = {};
+      for (const file of ALLOWED_FILES) {
+        checkAndCopyConfig(file);
+        const filePath = join(/* turbopackIgnore: true */ CONF_DIR, file);
+        files[file] = existsSync(/* turbopackIgnore: true */ filePath)
+          ? readFileSync(/* turbopackIgnore: true */ filePath, "utf8")
+          : "";
+      }
+      return res.status(200).json({
+        configDir: CONF_DIR,
+        files,
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error: error?.message || "Failed to read configuration files.",
+      });
+    }
+  }
+
+  if (req.method === "POST") {
+    const { file, content } = req.body || {};
+
+    if (typeof file !== "string" || !ALLOWED_FILES.includes(file)) {
+      return res.status(400).json({
+        error: `Invalid config file. Allowed files: ${ALLOWED_FILES.join(", ")}`,
+      });
+    }
+
+    if (typeof content !== "string") {
+      return res.status(400).json({
+        error: "Config content must be a UTF-8 string.",
+      });
+    }
+
+    let parsed;
+    try {
+      parsed = loadYaml(content);
+    } catch (error) {
+      return res.status(400).json({
+        error: `Invalid YAML syntax: ${error?.message || "parse error"}`,
+      });
+    }
+
+    if ((file === "bookmarks.yaml" || file === "services.yaml") && parsed !== undefined) {
+      if (!Array.isArray(parsed)) {
+        return res.status(400).json({ error: `${file} must be a YAML list of groups.` });
+      }
+      for (const group of parsed) {
+        if (!group || typeof group !== "object" || Array.isArray(group)) {
+          return res.status(400).json({ error: `Each group entry in ${file} must be a YAML mapping.` });
+        }
+        const entries = Object.values(group);
+        if (entries.length === 0 || !Array.isArray(entries[0])) {
+          return res.status(400).json({ error: `Each group in ${file} must map to a list of items.` });
+        }
+      }
+    }
+
+    try {
+      if (!existsSync(/* turbopackIgnore: true */ CONF_DIR)) {
+        mkdirSync(/* turbopackIgnore: true */ CONF_DIR, { recursive: true });
+      }
+      writeFileSync(/* turbopackIgnore: true */ join(/* turbopackIgnore: true */ CONF_DIR, file), content, "utf8");
+      invalidateDashboardData();
+      return res.status(200).json({ ok: true, file, configDir: CONF_DIR });
+    } catch (error) {
+      return res.status(500).json({
+        error: error?.message || "Failed to write configuration file.",
+      });
+    }
+  }
+
+  res.setHeader("Allow", ["GET", "POST"]);
+  return res.status(405).json({ error: "Method Not Allowed" });
+}
+
+export default withAllowedHost(handler);

@@ -1,0 +1,266 @@
+diff --git a/src/utils/auth.js b/src/utils/auth.js
+index 9d268bd..04abaae 100644
+--- a/src/utils/auth.js
++++ b/src/utils/auth.js
+@@ -5,9 +5,16 @@ import { isAuthEnabled } from "utils/env";
+ export function isAllowedHost(host) {
+   if (process.env.HOMEPAGE_ALLOWED_HOSTS === "*") return true;
+   const port = process.env.PORT || 3000;
+-  const allowedHosts = [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`].concat(
+-    process.env.HOMEPAGE_ALLOWED_HOSTS ? process.env.HOMEPAGE_ALLOWED_HOSTS.split(",") : [],
+-  );
++  const allowedHosts = [
++    "acde.local",
++    `acde.local:${port}`,
++    "localhost",
++    `localhost:${port}`,
++    "127.0.0.1",
++    `127.0.0.1:${port}`,
++    "[::1]",
++    `[::1]:${port}`,
++  ].concat(process.env.HOMEPAGE_ALLOWED_HOSTS ? process.env.HOMEPAGE_ALLOWED_HOSTS.split(",") : []);
+   if (host && allowedHosts.includes(host)) return true;
+   console.error(
+     `Host validation failed for: ${host}. Hint: Set the HOMEPAGE_ALLOWED_HOSTS environment variable to allow requests from this host / port.`,
+diff --git a/next.config.js b/next.config.js
+index dcd133b..80acba2 100644
+--- a/next.config.js
++++ b/next.config.js
+@@ -4,9 +4,9 @@ const { i18n } = require("./next-i18next.config");
+ const nextConfig = {
+   reactStrictMode: true,
+   output: "standalone",
+-  // for serverSideTranslations
++  // for serverSideTranslations and Dopame standalone skeleton files
+   outputFileTracingIncludes: {
+-    "/**": ["./next-i18next.config.js"],
++    "/**": ["./next-i18next.config.js", "./src/skeleton/**"],
+   },
+   images: {
+     remotePatterns: [
+diff --git a/src/utils/config/config.js b/src/utils/config/config.js
+index 92e8fb4..e655c1c 100644
+--- a/src/utils/config/config.js
++++ b/src/utils/config/config.js
+@@ -1,5 +1,5 @@
+-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "fs";
+-import { join } from "path";
++import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
++import { dirname, join } from "path";
+ 
+ import cache from "memory-cache";
+ 
+@@ -9,9 +9,86 @@ const cacheKey = "homepageEnvironmentVariables";
+ const homepageVarPrefix = "HOMEPAGE_VAR_";
+ const homepageFilePrefix = "HOMEPAGE_FILE_";
+ 
++const DEFAULT_SKELETON_CONTENTS = {
++  "services.yaml": `---
++- Dopame Ecosystem:
++    - 0x00 Community:
++        href: https://0x00.community/
++        description: Dopame OS developer community and Star Hunter portal
++        siteMonitor: https://0x00.community
++    - Dopame Docs:
++        href: https://docs.dopame.ai/
++        description: Dopame OS documentation and acdev guides
++        siteMonitor: https://docs.dopame.ai
++
++- Developer Services:
++    - Bing:
++        href: https://www.bing.com/
++        description: Web search and live suggestion service
++        siteMonitor: https://www.bing.com
++    - GitHub:
++        href: https://github.com/
++        description: Source code hosting and upstream homepage repository
++        siteMonitor: https://github.com
++`,
++  "bookmarks.yaml": `---
++- Community & Docs:
++    - 0x00 Community:
++        - abbr: "00"
++          href: https://0x00.community/
++    - Dopame Docs:
++        - abbr: DD
++          href: https://docs.dopame.ai/
++
++- Tools & Search:
++    - GitHub:
++        - abbr: GH
++          href: https://github.com/
++    - Bing:
++        - abbr: BG
++          href: https://www.bing.com/
++`,
++  "widgets.yaml": `---
++- resources:
++    cpu: true
++    memory: true
++    disk: /
++
++- search:
++    provider: [bing, duckduckgo, baidu, google]
++    target: _blank
++    showSearchSuggestions: true
++`,
++  "settings.yaml": `---
++title: Homepage
++
++providers:
++  openweathermap: openweathermapapikey
++  weatherapi: weatherapiapikey
++`,
++};
++
++function resolveSkeletonFile(config) {
++  const candidates = [
++    join(process.cwd(), "src", "skeleton", config),
++    process.argv[1] ? join(dirname(process.argv[1]), "src", "skeleton", config) : null,
++    typeof __dirname !== "undefined" ? join(__dirname, "..", "..", "skeleton", config) : null,
++    typeof __dirname !== "undefined" ? join(__dirname, "..", "..", "..", "src", "skeleton", config) : null,
++  ].filter(Boolean);
++
++  for (const candidate of candidates) {
++    if (existsSync(candidate)) {
++      return candidate;
++    }
++  }
++  return null;
++}
++
+ export const CONF_DIR = process.env.HOMEPAGE_CONFIG_DIR
+   ? process.env.HOMEPAGE_CONFIG_DIR
+-  : join(process.cwd(), "config");
++  : process.env.ACDE_APP_DATA
++    ? join(process.env.ACDE_APP_DATA, "config")
++    : join(process.cwd(), "config");
+ 
+ export default function checkAndCopyConfig(config) {
+   // Ensure config directory exists
+@@ -26,12 +103,18 @@ export default function checkAndCopyConfig(config) {
+ 
+   const configYaml = join(CONF_DIR, config);
+ 
+-  // If the config file doesn't exist, try to copy the skeleton
++  // If the config file doesn't exist, try to copy the skeleton or fall back to built-in defaults
+   if (!existsSync(configYaml)) {
+-    const configSkeleton = join(process.cwd(), "src", "skeleton", config);
++    const configSkeleton = resolveSkeletonFile(config);
+     try {
+-      copyFileSync(configSkeleton, configYaml);
+-      console.info("%s was copied to the config folder", config);
++      if (configSkeleton) {
++        copyFileSync(configSkeleton, configYaml);
++        console.info("%s was copied to the config folder", config);
++      } else {
++        const fallbackContent = DEFAULT_SKELETON_CONTENTS[config] ?? "";
++        writeFileSync(configYaml, fallbackContent, "utf8");
++        console.info("%s was initialized from built-in defaults in the config folder", config);
++      }
+     } catch (err) {
+       console.error("❌ Failed to initialize required config: %s", configYaml);
+       console.error("Reason: %s", err.message);
+diff --git a/src/widgets/calendar/component.jsx b/src/widgets/calendar/component.jsx
+index fe9b6ae..cf679d2 100644
+--- a/src/widgets/calendar/component.jsx
++++ b/src/widgets/calendar/component.jsx
+@@ -8,6 +8,14 @@ import { SettingsContext } from "utils/contexts/settings";
+ import Agenda from "./agenda";
+ import Monthly from "./monthly";
+ 
++const integrationLoaders = {
++  ical: () => import("./integrations/ical.jsx"),
++  lidarr: () => import("./integrations/lidarr.jsx"),
++  radarr: () => import("./integrations/radarr.jsx"),
++  readarr: () => import("./integrations/readarr.jsx"),
++  sonarr: () => import("./integrations/sonarr.jsx"),
++};
++
+ const colorVariants = {
+   // https://tailwindcss.com/docs/content-configuration#dynamic-class-names
+   amber: "bg-amber-500",
+@@ -70,16 +78,9 @@ export default function Component({ service }) {
+   const integrations = useMemo(
+     () =>
+       widget.integrations
+-        ?.filter((integration) => integration?.type)
++        ?.filter((integration) => integration?.type && integrationLoaders[integration.type])
+         .map((integration) => ({
+-          // Include the extension so Vite/Vitest can statically validate the import base.
+-          service: dynamic(
+-            () =>
+-              import(
+-                /* webpackExclude: /\.test\.jsx$/ */
+-                `./integrations/${integration.type}.jsx`
+-              ),
+-          ),
++          service: dynamic(integrationLoaders[integration.type]),
+           widget: { ...widget, ...integration },
+         })) ?? [],
+     [widget],
+diff --git a/package.json b/package.json
+index fa121e0..3d72ef6 100644
+--- a/package.json
++++ b/package.json
+@@ -3,7 +3,6 @@
+   "version": "2.9.1",
+   "private": true,
+   "scripts": {
+-    "preinstall": "npx only-allow pnpm",
+     "dev": "next dev",
+     "build": "next build --webpack",
+     "start": "next start",
+@@ -11,7 +10,10 @@
+     "test": "vitest run",
+     "test:coverage": "vitest run --coverage",
+     "test:watch": "vitest",
+-    "telemetry": "next telemetry disable"
++    "telemetry": "next telemetry disable",
++    "acde:dev": "acdev dev",
++    "acde:build": "acdev build",
++    "acde:check": "acdev check"
+   },
+   "dependencies": {
+     "@headlessui/react": "^2.2.10",
+@@ -49,6 +51,7 @@
+     "xml-js": "^1.6.11"
+   },
+   "devDependencies": {
++    "@acde/api": "https://pkgs.dopame.ai/acdev/0.1.3/acde-api-0.1.3.tar.gz",
+     "@tailwindcss/forms": "^0.5.11",
+     "@tailwindcss/postcss": "^4.3.3",
+     "@testing-library/jest-dom": "^8.0.0",
+@@ -68,5 +71,9 @@
+   },
+   "optionalDependencies": {
+     "osx-temperature-sensor": "^1.0.8"
+-  }
++  },
++  "overrides": {
++    "cpu-features": "file:./src/utils/noop-cpu-features"
++  },
++  "packageManager": "bun@1.4.5"
+ }
+diff --git a/src/utils/noop-cpu-features/package.json b/src/utils/noop-cpu-features/package.json
+new file mode 100644
+index 0000000..2e42d22
+--- /dev/null
++++ b/src/utils/noop-cpu-features/package.json
+@@ -0,0 +1,7 @@
++{
++  "name": "cpu-features",
++  "version": "0.0.10-dopame-noop",
++  "description": "Pure JavaScript no-op stub for optional ssh2 cpu-features dependency on Dopame OS / Bun",
++  "main": "index.js",
++  "license": "MIT"
++}
+diff --git a/src/utils/noop-cpu-features/index.js b/src/utils/noop-cpu-features/index.js
+new file mode 100644
+index 0000000..3677340
+--- /dev/null
++++ b/src/utils/noop-cpu-features/index.js
+@@ -0,0 +1,3 @@
++module.exports = function cpuFeatures() {
++  return {};
++};

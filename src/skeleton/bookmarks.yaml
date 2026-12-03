@@ -1,0 +1,19 @@
+---
+# For configuration options and examples, please see:
+# https://gethomepage.dev/configs/bookmarks
+
+- Community & Docs:
+    - 0x00 Community:
+        - abbr: "00"
+          href: https://0x00.community/
+    - Dopame Docs:
+        - abbr: DD
+          href: https://docs.dopame.ai/
+
+- Tools & Search:
+    - GitHub:
+        - abbr: GH
+          href: https://github.com/
+    - Bing:
+        - abbr: BG
+          href: https://www.bing.com/

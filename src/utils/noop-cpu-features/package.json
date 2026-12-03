@@ -1,0 +1,7 @@
+{
+  "name": "cpu-features",
+  "version": "0.0.10-dopame-noop",
+  "description": "Pure JavaScript no-op stub for optional ssh2 cpu-features dependency on Dopame OS / Bun",
+  "main": "index.js",
+  "license": "MIT"
+}
