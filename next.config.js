@@ -4,6 +4,7 @@ const { i18n } = require("./next-i18next.config");
 const nextConfig = {
   reactStrictMode: true,
   output: "standalone",
+  compress: false,
   // for serverSideTranslations, Dopame standalone skeleton files, and Bun export targets
   outputFileTracingIncludes: {
     "/**": [

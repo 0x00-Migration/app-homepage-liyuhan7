@@ -15,10 +15,11 @@ diff --git a/next.config.js b/next.config.js
 index dcd133b..cf8d74f 100644
 --- a/next.config.js
 +++ b/next.config.js
-@@ -4,9 +4,19 @@ const { i18n } = require("./next-i18next.config");
+@@ -4,9 +4,20 @@ const { i18n } = require("./next-i18next.config");
  const nextConfig = {
    reactStrictMode: true,
    output: "standalone",
++  compress: false,
 -  // for serverSideTranslations
 +  // for serverSideTranslations, Dopame standalone skeleton files, and Bun export targets
    outputFileTracingIncludes: {
