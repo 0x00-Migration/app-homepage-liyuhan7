@@ -38,11 +38,25 @@
 - **现场安装的**：无。
 
 ## 核心功能怎么验
-1. **首屏实时服务、RSS 订阅与月视图日历**：运行 `acdev dev` → `Dashboard` 首屏即显示 `Live Services`（`npmmirror Registry`、`GitHub Status`、`Cloudflare Status` 实时指标与绿色 `ms` 延迟）、`Live Feeds & Schedule`（`Next.js Blog` 实时 RSS 与月视图 `Calendar`）、`Dopame & Dev Portal` 4 张卡片及 2 组书签；切至 `More Feeds & Refs` 页签可查看 `Node.js Blog`、`Cloudflare Blog` 订阅与 `Self-Hosted Reference` 速查书签。
-2. **中英双语一键切换与持久化**：默认英文启动 → 点击底部 `中文` 按钮 → 原版顶栏/搜索/延迟与扩展配置中心全部切为简体中文；执行 `acdev stop` 彻底重启 `acdev dev` → 仍保持简体中文；点击 `EN` 切回英文。
-3. **搜索、联想与 Quick Launch（`Ctrl+K`）**：顶部搜索框支持 `Bing`/`Baidu`/`DuckDuckGo`/`Google` 切换与实时联想（如需代理可在 `.env` 中配置 `HTTPS_PROXY`）；点击底部 `Quick Launch` 或按 `Ctrl+K` 呼出全局命令面板，方向键/回车直达目标，按 `Escape` 关闭。
-4. **主机资源、实时天气、时钟与明暗主题**：顶栏实时显示 CPU、内存、磁盘、运行时长、`Shanghai` 实时天气与日期时间；左下角调色板切换 22 套主题色，右下角流畅切换暗色与通透浅色模式。
-5. **配置持久化与稳定性**：通过配置中心增改服务组件、顶栏信息组件或本机应用并重启 → 全部保留生效；全程 `acdev console --level errors`、`acdev network --failed` 与后端未处理异常均为 0。
+1. **按 `services.yaml` 显示服务分组和卡片**：运行 `acdev dev` 打开默认 `Dashboard` 页签 → 页面按 `services.yaml` 与 `settings.yaml` 布局完整渲染 `Live Services`（`npmmirror Registry`、`GitHub Status`、`Cloudflare Status` 实时指标）、`Live Feeds & Schedule`（`Next.js Blog` 实时 RSS 与月视图 `Calendar`）和 `Dopame & Dev Portal`（4 张门户卡片）；切至 `More Feeds & Refs` 页签可查看扩展订阅分组。
+
+   ![按 services.yaml 显示服务分组和卡片](docs/screenshots/01-services-groups.png)
+
+2. **书签（`bookmarks.yaml`）显示并能点开**：在 `Dashboard` 页签向下滚动至书签区 → 清晰显示 `Community & Docs` 与 `Tools & Search` 两组共 6 条书签（切至 `More Feeds & Refs` 可见 `Self-Hosted Reference` 4 条书签）；点击任意书签（如 `Homepage Docs`）→ 经 `acde:open` / `/api/dopame/open` 在默认浏览器打开目标地址，同时页面右下角弹出 `Opened gethomepage.dev in default browser` 反馈 Toast。
+
+   ![书签显示并点击打开反馈](docs/screenshots/02-bookmarks-open.png)
+
+3. **搜索小组件输入关键字出现联想建议（由后端代理）**：点击顶部搜索栏（默认 `Bing`，支持下拉切换 `Baidu` / `DuckDuckGo` / `Google`）并输入关键字（如 `homepage`）→ 由后端 `/api/search/searchSuggestion` 代理请求返回实时联想列表并展开下拉菜单（如需代理可在 `.env` 中配置 `HTTPS_PROXY`），方向键/回车或点击建议项即可提交搜索。
+
+   ![搜索小组件后端代理联想建议](docs/screenshots/03-search-suggestions.png)
+
+4. **服务卡片显示 `siteMonitor` 响应时间（不验 ping）**：打开首页等待数秒后观察 `Live Services` 与 `Dopame & Dev Portal` 卡片右上角 → 各配置了 `siteMonitor` 的卡片显示绿色毫秒响应时间徽标（如 `133 ms`、`1,980 ms`、`1,894 ms`），并实时展示 `customapi` 服务状态指标。
+
+   ![服务卡片 siteMonitor 响应时间](docs/screenshots/04-sitemonitor-latency.png)
+
+5. **`resources` 小组件显示本机 CPU、内存、磁盘**：观察顶部 `resources` 信息栏 → 实时显示本机 CPU 使用率、内存可用容量（`Free`）、磁盘可用空间（`Free`）与系统运行时长（`UP`），配合 `openmeteo` 实时天气与日期时间单行整齐排布，无折行或截断。
+
+   ![resources 小组件显示本机 CPU、内存与磁盘](docs/screenshots/05-resources-widget.png)
 
 ## 新功能
 1. **中英双语一键切换（`EN` ↔ `中文`）**
