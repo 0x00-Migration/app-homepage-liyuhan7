@@ -187,6 +187,12 @@ function Home({ initialSettings }) {
       type: "custom",
     },
     {
+      name: "Snapshots & Backup / 快照与回滚",
+      description: "Export, restore, or roll back config snapshots · 导出、导入与一键回滚配置快照",
+      href: "dopame-cmd://snapshots",
+      type: "custom",
+    },
+    {
       name: "Switch Language / 切换语言 (EN ↔ 中文)",
       description: "Toggle English and Simplified Chinese · 一键切换中英文界面",
       href: "dopame-cmd://toggle-language",

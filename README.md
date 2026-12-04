@@ -28,8 +28,9 @@
 - **Dopame 系统能力桥接、双语可视化配置中心、应用启动器、渲染性能与总管闭环**（[`0004-dopame-bridge-and-config-editor.patch`](./patches/0004-dopame-bridge-and-config-editor.patch)）：
   - `src/pages/api/dopame/config.js`：受 `withAllowedHost` 保护的配置接口，支持读写与一键重置全部 9 份原版配置文件（`services.yaml`、`bookmarks.yaml`、`widgets.yaml`、`settings.yaml`、`docker.yaml`、`kubernetes.yaml`、`proxmox.yaml`、`custom.css`、`custom.js`）及本地 `.env` 变量文件，返回带行/列号的 YAML 语法校验错误，写入后同步失效环境变量与 SSR 缓存。
   - `src/pages/api/dopame/assets/{index.js,[...path].js}`：受 `withAllowedHost` 保护的自定义资源管理与读取接口，将自定义图标与壁纸持久化在 `ACDE_APP_DATA/assets/{icons,images}`（限制扩展名与 5 MB 上限、防路径穿越、SVG 返回 `sandbox` CSP 头）。
+  - `src/pages/api/dopame/snapshot.js`：受 `withAllowedHost` 保护的配置整包快照与回滚接口，将快照持久化于 `ACDE_APP_DATA/snapshots/`（严格防路径穿越、保留最近 15 份）；支持导出全部 9 份配置文件与 `.env` 的 JSON 快照、创建/删除本地检查点、导入恢复前校验全部 YAML 语法并对 `services`/`bookmarks`/`widgets`/`settings` 校验结构（校验不通过即 `400` 且零写入）以及每次恢复/回滚前自动生成 `pre-restore` 安全保护快照。
   - `src/pages/api/dopame/open.js`、`launch.js`、`extract-icon.js`：受 `withAllowedHost` 保护的外链/桌面协议打开、本机程序启动（仅放行已写入配置的 `dopame-exec://` 并以 `shell: false` 执行）及跨平台应用图标自动提取接口（支持 Dopame OS 已装包、Linux `.desktop`/XDG 主题、Windows `.exe`/`.lnk`/协议注册表与 macOS `.app` 并持久化为本地资源）。
-  - `src/components/dopame/{i18n.js,widgetCatalog.js,configHelpers.js,DopameSelect.jsx,QuickManagePanel.jsx,DopameBridge.jsx}`、`src/pages/_app.jsx`、`src/pages/index.jsx`：纯客户端动态加载 `acde:open`、`acde:apps`、`acde:actions` 与可选 `acde:launch`；提供中英切换、4 页签可视化配置中心（含 Portal 自适应下拉栏与表单必填校验）、应用启动器与 `Ctrl+K` Quick Launch；注册 11 个总管 action 处理器；将壁纸模糊移至静态固定层 `#background` 并提供通透浅色模式与 `SWRConfig` 请求去重（`revalidateOnFocus: false`、`dedupingInterval: 15000`、`keepPreviousData: true`）。
+  - `src/components/dopame/{i18n.js,widgetCatalog.js,configHelpers.js,DopameSelect.jsx,QuickManagePanel.jsx,SnapshotsPanel.jsx,DopameBridge.jsx}`、`src/pages/_app.jsx`、`src/pages/index.jsx`：纯客户端动态加载 `acde:open`、`acde:apps`、`acde:actions` 与可选 `acde:launch`；提供中英切换、5 页签可视化配置中心（含 Portal 自适应下拉栏、必填表单校验与快照备份回滚面板）、应用启动器与 `Ctrl+K` Quick Launch；注册 11 个总管 action 处理器；将壁纸模糊移至静态固定层 `#background` 并提供通透浅色模式与 `SWRConfig` 请求去重（`revalidateOnFocus: false`、`dedupingInterval: 15000`、`keepPreviousData: true`）。
   - `src/components/toggles/theme.jsx`：为主题切换图标包裹语义 `<button>` 与 `aria-label`/`aria-pressed`。
 - **Dopame 应用配置**：新增 [`acde.config.jsonc`](./acde.config.jsonc)（`id: "homepage"`、`framework: "next"`、`size: [1280, 800]`、`capabilities: { openFiles: true, open: true, launch: true }`、`optional: ["launch"]` 与 11 个 `actions`）、`acde.config.schema.json`、`.acde-sdk/`（`acdev 1.2.3`）与 `bun.lock`。
 
@@ -59,24 +60,24 @@
    ![resources 小组件显示本机 CPU、内存与磁盘](docs/screenshots/05-resources-widget.png)
 
 ## 新功能
-1. **中英双语一键切换（`EN` ↔ `中文`）**
-   - **用途**：弥补上游需手工改写 `settings.yaml` 才可切语言的短板，支持在底部工具栏或配置中心随时一键切换英文 / 简体中文，并同步翻译顶栏、组件、页脚与配置中心全界面。
-   - **验证**：点击底部 `中文` 按钮 → 页面立即切为简体中文；执行 `acdev stop` 重启 `acdev dev` → 仍保持简体中文；点击 `EN` 恢复英文。
-2. **双语可视化配置中心（`Edit Config` / `配置中心`）**
-   - **用途**：原版 Homepage 需手动编辑 YAML 与静态资源目录；配置中心内置 4 大页签——`Quick Manage`（5 分类 40 个精选服务组件预设 + 171 个全量上游组件搜索配置、`Bookmarks`、10 个顶栏 `Info Widgets` 管理 `widgets.yaml`、`Appearance` 外观与语言）、`Config Files (9)`（9 份配置文件可视化编辑、预设插入、导入/导出、恢复默认与 YAML 行列号报错）、`Variables (.env)` 与 `Assets`（自定义图标/壁纸上传与一键设壁纸），并配有深浅色自适应 Portal 下拉栏与必填表单校验。
-   - **验证**：点击底部 `Edit Config` 打开弹窗 → 在 `Quick Manage` 搜索任意上游组件或修改顶栏组件保存，在 `Config Files (9)` 写入非法 YAML 查看行列号提示，在 `Assets` 上传图片并一键设为壁纸，重启后验证全部持久化。
+1. **双语可视化配置中心（`Edit Config` / `配置中心`）**
+   - **用途**：原版 Homepage 需手动编辑 YAML 与静态资源目录且无内置语言切换入口；配置中心整合 5 大页签——`Quick Manage`（5 分类 40 个精选服务组件预设 + 171 个全量上游组件搜索配置、`Bookmarks`、10 个顶栏 `Info Widgets` 管理 `widgets.yaml`、`Appearance` 外观与中英双语一键切换 `EN` ↔ `中文`）、`Config Files (9)`（9 份配置文件可视化编辑、预设插入、导入/导出、恢复默认与 YAML 行列号报错）、`Variables (.env)`、`Assets`（自定义图标/壁纸上传与一键设壁纸）与 `Snapshots`，并配有深浅色自适应 Portal 下拉栏与必填表单校验。
+   - **验证**：点击底部 `Edit Config` 打开弹窗 → 在 `Quick Manage` 搜索任意上游组件或修改顶栏组件保存，在 `Config Files (9)` 写入非法 YAML 查看行列号提示，在 `Assets` 上传图片并一键设为壁纸，通过底部 `中文` / `EN` 按钮切换双语界面并重启 `acdev dev` 验证全部持久化。
+2. **配置整包快照备份与一键回滚（`Snapshots & Backup` / `快照与回滚`）**
+   - **用途**：原版 Homepage 缺少配置快照、整包迁移导出与防误改回滚机制；支持将全部 9 份配置文件与本地 `.env` 一键打包导出为 JSON 快照或保存为 `$ACDE_APP_DATA/snapshots/` 本地命名检查点（自动保留最近 15 份），导入恢复前校验全部 YAML 语法与 `services`/`bookmarks`/`widgets`/`settings` 结构（校验不通过即 `400` 且不写入任何文件），并在每次导入恢复或历史回滚前自动生成 `pre-restore` 保护快照。
+   - **验证**：打开配置中心 `Snapshots` 页签（或 `Ctrl+K` 检索 `Snapshots` 直达）→ 点击 `Create Checkpoint` 保存基线快照 → 修改 `settings.yaml` 或新增书签 → 点击 `Export Snapshot (JSON)` 导出整包快照 → 向 `/api/dopame/snapshot` 提交含非法 YAML 的快照验证返回 `400` 且现行配置未被破坏 → 点击历史快照的 `Restore` → 页内确认回滚并观察自动生成 `Pre-Restore` 保护快照 → 执行 `acdev stop` 重启 `acdev dev` 验证已回滚的配置持久生效。
 3. **Dopame OS 与本机日常应用启动器（`Apps & Launcher` / `应用启动器`）**
    - **用途**：将 Homepage 从纯 Web 导航扩展为 Dopame OS 桌面启动台，支持一键列出并固定已安装 Dopame 应用（`dopame-app://<appId>`，经 `acde:open` 打开）、配置本机程序（`dopame-exec://...`，优先 `acde:launch`，回退白名单校验的 `/api/dopame/launch`）与安全桌面协议（`vscode://`、`obsidian://`、`weixin://` 等），并自动提取应用真实图标持久化到本地资源库。
    - **验证**：在配置中心 `Apps & Launcher` 查看 `acde:apps.list()` 或新增协议/本机应用并点击「提取应用图标」保存；直接请求未保存在配置的 `dopame-exec://` 返回 `403`，`file:`/`javascript:` 返回 `400`，已保存目标返回 `200`。
 4. **全局快速启动与命令检索面板（`Quick Launch`，`Ctrl+K`）**
-   - **用途**：随时一键模糊检索并直达任意服务卡片、书签、应用启动器条目，同时支持直达语言切换与配置中心，全键盘导航（`↑`/`↓`/`Enter`/`Esc`）并内置弹窗冲突保护（编辑弹窗开启时不误触发）。
-   - **验证**：点击底部 `Quick Launch` 按钮或按 `Ctrl+K` 呼出面板 → 输入关键词（如 `GitHub` 或 `Config`）过滤结果 → 方向键选中并回车执行，按 `Escape` 关闭。
+   - **用途**：随时一键模糊检索并直达任意服务卡片、书签、应用启动器条目，同时内置直达配置中心、快照与回滚面板及语言切换命令，全键盘导航（`↑`/`↓`/`Enter`/`Esc`）并带弹窗冲突保护（编辑弹窗开启时不误触发）。
+   - **验证**：点击底部 `Quick Launch` 按钮或按 `Ctrl+K` 呼出面板 → 输入关键词（如 `GitHub`、`Config` 或 `Snapshots`）过滤结果 → 方向键选中并回车执行，按 `Escape` 关闭。
 
 ## 总管
 - **总管能操作**：全页面使用原生语义标签，经 `acdev inspect` 可识别：
   - 搜索栏：`combobox "Search…"`、`button "Submit search"`、`button "Search engine: Bing"`、`listbox "Select search engine"`、`listbox "Search suggestions"` 及对应 `option`。
   - 页签、主体与页脚：`tab "Dashboard"` / `"More Feeds & Refs"`、各分组折叠 `button`（含 `heading [level=2]`）、服务卡片与书签 `link`、左下角调色板 `button "Change color"`、底部 `button "Edit Config"` / `"Quick Launch"` / 语言切换按钮、右下角刷新与主题切换按钮。
-  - 配置中心弹窗：`dialog [modal]`、4 页签 `tab`、自定义 `combobox`/`listbox` 下拉、表单控件、按钮与 `role="status"` / `role="alert"` 反馈区（随语言自动切换中英文标签）。
+  - 配置中心弹窗：`dialog [modal]`、5 页签 `tab`（含 `tab "Snapshots"` / `"快照与回滚"`）、自定义 `combobox`/`listbox` 下拉、快照操作控件（`button "Export Snapshot (JSON)"` / `"导出配置快照"`、`button "Import & Restore"` / `"导入快照恢复"`、`textbox` 备注输入、`button "Create Checkpoint"` / `"保存当前快照"`、历史快照 `button "Restore"` / `"回滚"`、`button "Delete"` / `"删除"` 及页内确认按钮）与 `role="status"` / `role="alert"` 反馈区（随语言自动切换中英文标签）。
 - **总管能调用**：`acde.config.jsonc` 声明 11 个读写与启动闭环 action，全面对齐官方 `acdev 1.2.3` 并由 `acde:actions` 动态注册：
   - `list_services`（`readOnly: true`）：返回服务分组、卡片、`widgetType` 及实时 `siteMonitor` 状态与延迟。
   - `list_bookmarks`（`readOnly: true`）：返回 `bookmarks.yaml` 全部书签分组与条目。

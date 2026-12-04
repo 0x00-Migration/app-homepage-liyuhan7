@@ -1,15 +1,16 @@
 diff --git a/src/components/dopame/DopameBridge.jsx b/src/components/dopame/DopameBridge.jsx
 new file mode 100644
-index 0000000..293566d
+index 0000000..b40b0f3
 --- /dev/null
 +++ b/src/components/dopame/DopameBridge.jsx
-@@ -0,0 +1,1614 @@
+@@ -0,0 +1,1691 @@
 +import { useTranslation } from "next-i18next/pages";
 +import { useCallback, useEffect, useRef, useState } from "react";
 +import { useSWRConfig } from "swr";
 +
 +import DopameSelect from "./DopameSelect";
 +import QuickManagePanel from "./QuickManagePanel";
++import SnapshotsPanel from "./SnapshotsPanel";
 +import {
 +  SAFE_APP_PROTOCOLS,
 +  YAML_SNIPPETS,
@@ -137,6 +138,9 @@ index 0000000..293566d
 +  const [activeModalTab, setActiveModalTab] = useState("quick");
 +  const [configDir, setConfigDir] = useState("");
 +  const [assetsDir, setAssetsDir] = useState("");
++  const [snapshotsDir, setSnapshotsDir] = useState("");
++  const [checkpoints, setCheckpoints] = useState([]);
++  const [snapshotsLoading, setSnapshotsLoading] = useState(false);
 +  const [files, setFiles] = useState({});
 +  const [selectedFile, setSelectedFile] = useState("services.yaml");
 +  const [editorContent, setEditorContent] = useState("");
@@ -394,12 +398,39 @@ index 0000000..293566d
 +    [selectedFile, t],
 +  );
 +
++  const loadSnapshots = useCallback(async () => {
++    setSnapshotsLoading(true);
++    try {
++      const response = await fetch("/api/dopame/snapshot");
++      const data = await response.json();
++      if (!response.ok || !data?.ok) {
++        throw new Error(data?.error || `HTTP ${response.status}`);
++      }
++      setCheckpoints(Array.isArray(data.checkpoints) ? data.checkpoints : []);
++      setSnapshotsDir(data.snapshotsDir || "");
++    } catch (err) {
++      setErrorMessage(err?.message || t("errSnapshotLoad"));
++    } finally {
++      setSnapshotsLoading(false);
++    }
++  }, [t]);
++
 +  const handleOpenEditor = useCallback(() => {
 +    setIsOpen(true);
 +    loadConfigFiles(selectedFile);
 +    loadAssets();
++    loadSnapshots();
 +    fetchInstalledApps();
-+  }, [fetchInstalledApps, loadAssets, loadConfigFiles, selectedFile]);
++  }, [fetchInstalledApps, loadAssets, loadConfigFiles, loadSnapshots, selectedFile]);
++
++  const handleOpenSnapshots = useCallback(() => {
++    setActiveModalTab("snapshots");
++    setIsOpen(true);
++    setErrorMessage("");
++    setStatusMessage("");
++    loadConfigFiles(selectedFile);
++    loadSnapshots();
++  }, [loadConfigFiles, loadSnapshots, selectedFile]);
 +
 +  const handleCloseEditor = useCallback(() => {
 +    setIsOpen(false);
@@ -482,14 +513,17 @@ index 0000000..293566d
 +
 +  useEffect(() => {
 +    const onOpenConfig = () => handleOpenEditor();
++    const onOpenSnapshots = () => handleOpenSnapshots();
 +    const onToggleLanguage = () => handleToggleLanguage();
 +    window.addEventListener("dopame:open-config", onOpenConfig);
++    window.addEventListener("dopame:open-snapshots", onOpenSnapshots);
 +    window.addEventListener("dopame:toggle-language", onToggleLanguage);
 +    return () => {
 +      window.removeEventListener("dopame:open-config", onOpenConfig);
++      window.removeEventListener("dopame:open-snapshots", onOpenSnapshots);
 +      window.removeEventListener("dopame:toggle-language", onToggleLanguage);
 +    };
-+  }, [handleOpenEditor, handleToggleLanguage]);
++  }, [handleOpenEditor, handleOpenSnapshots, handleToggleLanguage]);
 +
 +  const handleSaveConfig = useCallback(async () => {
 +    const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
@@ -715,6 +749,10 @@ index 0000000..293566d
 +        const raw = typeof url === "string" ? url : url?.toString?.();
 +        if (raw === "dopame-cmd://config") {
 +          window.dispatchEvent(new CustomEvent("dopame:open-config"));
++          return null;
++        }
++        if (raw === "dopame-cmd://snapshots") {
++          window.dispatchEvent(new CustomEvent("dopame:open-snapshots"));
 +          return null;
 +        }
 +        if (raw === "dopame-cmd://toggle-language") {
@@ -1274,9 +1312,17 @@ index 0000000..293566d
 +            <div className="flex items-center justify-between px-4 py-3 border-b border-theme-200 dark:border-white/10">
 +              <div>
 +                <h2 className="text-sm font-semibold">{t("modalTitle")}</h2>
-+                {(activeModalTab === "assets" ? assetsDir : configDir) && (
++                {(activeModalTab === "assets"
++                  ? assetsDir
++                  : activeModalTab === "snapshots"
++                    ? snapshotsDir
++                    : configDir) && (
 +                  <p className="text-xs text-theme-500 dark:text-theme-400 font-mono truncate max-w-xl">
-+                    {activeModalTab === "assets" ? assetsDir : configDir}
++                    {activeModalTab === "assets"
++                      ? assetsDir
++                      : activeModalTab === "snapshots"
++                        ? snapshotsDir
++                        : configDir}
 +                  </p>
 +                )}
 +              </div>
@@ -1300,6 +1346,7 @@ index 0000000..293566d
 +                { id: "configs", label: t("tabConfigFiles") },
 +                { id: "env", label: t("tabVariables") },
 +                { id: "assets", label: t("tabAssets") },
++                { id: "snapshots", label: t("tabSnapshots") },
 +              ].map((tab) => (
 +                <button
 +                  key={tab.id}
@@ -1565,6 +1612,32 @@ index 0000000..293566d
 +                </div>
 +              )}
 +
++              {activeModalTab === "snapshots" && (
++                <SnapshotsPanel
++                  checkpoints={checkpoints}
++                  loading={snapshotsLoading}
++                  busy={loading || saving}
++                  onCheckpointsChanged={(nextList, nextDir) => {
++                    setCheckpoints(nextList);
++                    if (nextDir) setSnapshotsDir(nextDir);
++                  }}
++                  onRestored={async (msg) => {
++                    setErrorMessage("");
++                    setStatusMessage(msg);
++                    await loadConfigFiles(selectedFile);
++                    await refreshDashboardCaches(true);
++                  }}
++                  onNotice={(msg) => {
++                    setErrorMessage("");
++                    setStatusMessage(msg);
++                  }}
++                  onError={(msg) => {
++                    setStatusMessage("");
++                    setErrorMessage(msg);
++                  }}
++                />
++              )}
++
 +              {errorMessage && (
 +                <div
 +                  role="alert"
@@ -1587,8 +1660,12 @@ index 0000000..293566d
 +            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-theme-200 dark:border-white/10">
 +              <button
 +                type="button"
-+                onClick={() => (activeModalTab === "assets" ? loadAssets() : loadConfigFiles(selectedFile))}
-+                disabled={loading || saving || uploadingAsset}
++                onClick={() => {
++                  if (activeModalTab === "assets") loadAssets();
++                  else if (activeModalTab === "snapshots") loadSnapshots();
++                  else loadConfigFiles(selectedFile);
++                }}
++                disabled={loading || saving || uploadingAsset || snapshotsLoading}
 +                className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
 +              >
 +                {t("reload")}
@@ -1599,7 +1676,7 @@ index 0000000..293566d
 +                disabled={saving || uploadingAsset}
 +                className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
 +              >
-+                {activeModalTab === "quick" ? t("done") : t("cancel")}
++                {activeModalTab === "quick" || activeModalTab === "snapshots" ? t("done") : t("cancel")}
 +              </button>
 +              {(activeModalTab === "configs" || activeModalTab === "env") && (
 +                <button
@@ -3506,6 +3583,532 @@ index 0000000..2a4448b
 +    </div>
 +  );
 +}
+diff --git a/src/components/dopame/SnapshotsPanel.jsx b/src/components/dopame/SnapshotsPanel.jsx
+new file mode 100644
+index 0000000..222a7b7
+--- /dev/null
++++ b/src/components/dopame/SnapshotsPanel.jsx
+@@ -0,0 +1,520 @@
++import { useState } from "react";
++
++import { useDopameI18n } from "./i18n";
++
++const runtimeImport = (specifier) => Function("s", "return import(s)")(specifier);
++
++function formatTimestamp(isoString, lang) {
++  if (!isoString) return "";
++  try {
++    const dt = new Date(isoString);
++    if (Number.isNaN(dt.getTime())) return isoString;
++    return dt.toLocaleString(lang === "zh-Hans" ? "zh-CN" : "en-US", {
++      year: "numeric",
++      month: "2-digit",
++      day: "2-digit",
++      hour: "2-digit",
++      minute: "2-digit",
++      second: "2-digit",
++      hour12: false,
++    });
++  } catch {
++    return isoString;
++  }
++}
++
++async function saveJsonSnapshotFile(filename, jsonText) {
++  // 1. Prefer acde:openFiles save dialog if exposed by host runtime
++  try {
++    const mod = await runtimeImport("acde:openFiles");
++    const saveFn = mod?.saveFile || mod?.save || mod?.default?.saveFile || mod?.default?.save;
++    if (typeof saveFn === "function") {
++      const result = await saveFn({
++        suggestedName: filename,
++        mimeType: "application/json",
++        content: jsonText,
++      });
++      if (result !== false) {
++        return { method: "acde:openFiles" };
++      }
++      return { cancelled: true };
++    }
++  } catch {
++    // acde:openFiles save dialog not available in this session; fall through
++  }
++
++  // 2. Fallback to File System Access API save picker if supported
++  if (typeof window !== "undefined" && typeof window.showSaveFilePicker === "function") {
++    try {
++      const handle = await window.showSaveFilePicker({
++        suggestedName: filename,
++        types: [
++          {
++            description: "Homepage Config Snapshot (JSON)",
++            accept: { "application/json": [".json"] },
++          },
++        ],
++      });
++      const writable = await handle.createWritable();
++      await writable.write(jsonText);
++      await writable.close();
++      return { method: "showSaveFilePicker" };
++    } catch (err) {
++      if (err?.name === "AbortError") {
++        return { cancelled: true };
++      }
++      // Fall through to standard anchor download if picker blocked/unsupported in headless
++    }
++  }
++
++  // 3. Standard browser download fallback
++  const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
++  const objectUrl = URL.createObjectURL(blob);
++  const anchor = document.createElement("a");
++  anchor.href = objectUrl;
++  anchor.download = filename;
++  document.body.appendChild(anchor);
++  anchor.click();
++  anchor.remove();
++  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
++  return { method: "download" };
++}
++
++export default function SnapshotsPanel({
++  checkpoints,
++  loading,
++  busy,
++  onCheckpointsChanged,
++  onRestored,
++  onNotice,
++  onError,
++}) {
++  const { lang, t } = useDopameI18n();
++  const [label, setLabel] = useState("");
++  const [working, setWorking] = useState(false);
++  const [pendingImport, setPendingImport] = useState(null);
++  const [confirmRestoreId, setConfirmRestoreId] = useState("");
++  const [confirmDeleteId, setConfirmDeleteId] = useState("");
++
++  const isDisabled = loading || busy || working;
++
++  const handleExportSnapshot = async () => {
++    setWorking(true);
++    onError("");
++    onNotice("");
++    try {
++      const res = await fetch("/api/dopame/snapshot");
++      const data = await res.json();
++      if (!res.ok || !data?.ok || !data?.snapshot) {
++        throw new Error(data?.error || `HTTP ${res.status}`);
++      }
++      if (Array.isArray(data.checkpoints)) {
++        onCheckpointsChanged(data.checkpoints, data.snapshotsDir);
++      }
++      const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+$/, "").replace("T", "-");
++      const filename = `homepage-snapshot-${stamp}.json`;
++      const jsonText = `${JSON.stringify(data.snapshot, null, 2)}\n`;
++      const saveResult = await saveJsonSnapshotFile(filename, jsonText);
++      if (saveResult?.cancelled) {
++        onNotice(t("statusSnapshotExportCancelled"));
++      } else {
++        onNotice(t("statusSnapshotExported", { file: filename }));
++      }
++    } catch (err) {
++      onError(err?.message || t("errSnapshotExport"));
++    } finally {
++      setWorking(false);
++    }
++  };
++
++  const handleSelectImportFile = async (event) => {
++    const file = event.target.files?.[0];
++    event.target.value = "";
++    if (!file) return;
++    onError("");
++    onNotice("");
++    setConfirmRestoreId("");
++    setConfirmDeleteId("");
++    try {
++      const rawText = await file.text();
++      let parsed;
++      try {
++        parsed = JSON.parse(rawText);
++      } catch {
++        throw new Error(t("errSnapshotInvalidJson"));
++      }
++      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !parsed.files || typeof parsed.files !== "object") {
++        throw new Error(t("errSnapshotInvalidStructure"));
++      }
++      setPendingImport({
++        filename: file.name,
++        fileCount: Object.keys(parsed.files).length,
++        exportedAt: parsed.exportedAt || parsed.createdAt || "",
++        snapshot: parsed,
++      });
++    } catch (err) {
++      setPendingImport(null);
++      onError(err?.message || t("errSnapshotInvalidJson"));
++    }
++  };
++
++  const handleConfirmImportRestore = async () => {
++    if (!pendingImport) return;
++    setWorking(true);
++    onError("");
++    onNotice("");
++    try {
++      const res = await fetch("/api/dopame/snapshot", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({
++          action: "restore",
++          snapshot: pendingImport.snapshot,
++        }),
++      });
++      const data = await res.json();
++      if (!res.ok || !data?.ok) {
++        throw new Error(data?.error || `HTTP ${res.status}`);
++      }
++      setPendingImport(null);
++      if (Array.isArray(data.checkpoints)) {
++        onCheckpointsChanged(data.checkpoints, data.snapshotsDir);
++      }
++      await onRestored(
++        t("statusSnapshotRestored", {
++          count: Array.isArray(data.restoredFiles) ? data.restoredFiles.length : 0,
++        }),
++      );
++    } catch (err) {
++      onError(err?.message || t("errSnapshotRestore"));
++    } finally {
++      setWorking(false);
++    }
++  };
++
++  const handleCreateCheckpoint = async (event) => {
++    event.preventDefault();
++    setWorking(true);
++    onError("");
++    onNotice("");
++    setConfirmRestoreId("");
++    setConfirmDeleteId("");
++    try {
++      const res = await fetch("/api/dopame/snapshot", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({
++          action: "create",
++          label: label.trim(),
++        }),
++      });
++      const data = await res.json();
++      if (!res.ok || !data?.ok) {
++        throw new Error(data?.error || `HTTP ${res.status}`);
++      }
++      setLabel("");
++      if (Array.isArray(data.checkpoints)) {
++        onCheckpointsChanged(data.checkpoints, data.snapshotsDir);
++      }
++      onNotice(t("statusCheckpointCreated", { label: data.checkpoint?.label || data.checkpoint?.id || "" }));
++    } catch (err) {
++      onError(err?.message || t("errCheckpointCreate"));
++    } finally {
++      setWorking(false);
++    }
++  };
++
++  const handleConfirmRollback = async (id) => {
++    setWorking(true);
++    onError("");
++    onNotice("");
++    try {
++      const res = await fetch("/api/dopame/snapshot", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({
++          action: "restore_checkpoint",
++          id,
++        }),
++      });
++      const data = await res.json();
++      if (!res.ok || !data?.ok) {
++        throw new Error(data?.error || `HTTP ${res.status}`);
++      }
++      setConfirmRestoreId("");
++      if (Array.isArray(data.checkpoints)) {
++        onCheckpointsChanged(data.checkpoints, data.snapshotsDir);
++      }
++      await onRestored(
++        t("statusCheckpointRolledBack", {
++          label: data.restoredFrom?.label || id,
++        }),
++      );
++    } catch (err) {
++      onError(err?.message || t("errSnapshotRestore"));
++    } finally {
++      setWorking(false);
++    }
++  };
++
++  const handleConfirmDelete = async (id) => {
++    setWorking(true);
++    onError("");
++    onNotice("");
++    try {
++      const res = await fetch("/api/dopame/snapshot", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({
++          action: "delete_checkpoint",
++          id,
++        }),
++      });
++      const data = await res.json();
++      if (!res.ok || !data?.ok) {
++        throw new Error(data?.error || `HTTP ${res.status}`);
++      }
++      setConfirmDeleteId("");
++      if (Array.isArray(data.checkpoints)) {
++        onCheckpointsChanged(data.checkpoints, data.snapshotsDir);
++      }
++      onNotice(t("statusCheckpointDeleted", { id }));
++    } catch (err) {
++      onError(err?.message || t("errCheckpointDelete"));
++    } finally {
++      setWorking(false);
++    }
++  };
++
++  return (
++    <div className="flex flex-col gap-3">
++      <p className="text-xs text-theme-600 dark:text-theme-400">{t("snapshotsHint")}</p>
++
++      {/* Export & Import JSON Snapshot */}
++      <div className="rounded-lg border border-theme-200 dark:border-white/10 bg-theme-50/70 dark:bg-slate-800/50 p-3 flex flex-col gap-2.5">
++        <div className="flex flex-wrap items-center justify-between gap-2">
++          <div>
++            <h3 className="text-xs font-semibold text-theme-900 dark:text-theme-100">{t("snapshotTransferTitle")}</h3>
++            <p className="text-[11px] text-theme-500 dark:text-theme-400">{t("snapshotTransferDesc")}</p>
++          </div>
++          <div className="flex flex-wrap items-center gap-2">
++            <button
++              type="button"
++              onClick={handleExportSnapshot}
++              disabled={isDisabled}
++              className="rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
++            >
++              {t("exportSnapshotJson")}
++            </button>
++            <label className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 hover:bg-theme-100 dark:hover:bg-slate-700 cursor-pointer">
++              <span>{t("importAndRestore")}</span>
++              <input
++                type="file"
++                accept=".json,application/json"
++                aria-label={t("importAndRestore")}
++                onChange={handleSelectImportFile}
++                disabled={isDisabled}
++                className="sr-only"
++              />
++            </label>
++          </div>
++        </div>
++
++        {pendingImport && (
++          <div
++            role="region"
++            aria-label={t("confirmImportTitle")}
++            className="rounded-md border border-amber-400/60 bg-amber-50 dark:bg-amber-950/40 p-3 flex flex-col gap-2"
++          >
++            <div className="text-xs font-medium text-amber-900 dark:text-amber-200">
++              {t("confirmImportPrompt", {
++                name: pendingImport.filename,
++                count: pendingImport.fileCount,
++              })}
++            </div>
++            {pendingImport.exportedAt && (
++              <div className="text-[11px] text-amber-800/90 dark:text-amber-300/80 font-mono">
++                {t("snapshotExportedAt")}: {formatTimestamp(pendingImport.exportedAt, lang)}
++              </div>
++            )}
++            <div className="text-[11px] text-amber-800 dark:text-amber-300">{t("preRestoreSafetyNote")}</div>
++            <div className="flex items-center gap-2 pt-0.5">
++              <button
++                type="button"
++                onClick={handleConfirmImportRestore}
++                disabled={isDisabled}
++                className="rounded-md px-3 py-1 text-xs font-medium bg-amber-600 text-white hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
++              >
++                {t("confirmRestore")}
++              </button>
++              <button
++                type="button"
++                onClick={() => setPendingImport(null)}
++                disabled={isDisabled}
++                className="rounded-md px-2.5 py-1 text-xs font-medium border border-amber-400/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer"
++              >
++                {t("cancel")}
++              </button>
++            </div>
++          </div>
++        )}
++      </div>
++
++      {/* Create Local Checkpoint */}
++      <form
++        onSubmit={handleCreateCheckpoint}
++        className="rounded-lg border border-theme-200 dark:border-white/10 bg-theme-50/70 dark:bg-slate-800/50 p-3 flex flex-col gap-2"
++      >
++        <label htmlFor="dopame-snapshot-label" className="text-xs font-semibold text-theme-900 dark:text-theme-100">
++          {t("createCheckpointTitle")}
++        </label>
++        <div className="flex flex-wrap items-center gap-2">
++          <input
++            id="dopame-snapshot-label"
++            type="text"
++            value={label}
++            maxLength={80}
++            onChange={(e) => setLabel(e.target.value)}
++            placeholder={t("checkpointLabelPlaceholder")}
++            disabled={isDisabled}
++            className="flex-1 min-w-[200px] rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
++          />
++          <button
++            type="submit"
++            disabled={isDisabled}
++            className="rounded-md px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
++          >
++            {t("createCheckpoint")}
++          </button>
++        </div>
++      </form>
++
++      {/* Local Checkpoints History */}
++      <div className="rounded-lg border border-theme-200 dark:border-white/10 bg-theme-50/70 dark:bg-slate-800/50 p-3 flex flex-col gap-2">
++        <div className="flex items-center justify-between">
++          <h3 className="text-xs font-semibold text-theme-900 dark:text-theme-100">
++            {t("savedCheckpointsTitle", { count: checkpoints.length })}
++          </h3>
++          <span className="text-[11px] text-theme-500 dark:text-theme-400">{t("checkpointRetentionNote")}</span>
++        </div>
++
++        {checkpoints.length === 0 ? (
++          <p className="text-xs text-theme-500 dark:text-theme-400 py-2">{t("noCheckpoints")}</p>
++        ) : (
++          <div className="flex flex-col gap-2 max-h-60 overflow-y-auto pr-1">
++            {checkpoints.map((cp) => {
++              const isConfirmingRestore = confirmRestoreId === cp.id;
++              const isConfirmingDelete = confirmDeleteId === cp.id;
++              const isAuto = cp.source === "pre-restore";
++              return (
++                <div
++                  key={cp.id}
++                  className="rounded-md border border-theme-200 dark:border-white/10 bg-white dark:bg-slate-900/80 px-3 py-2 flex flex-col gap-2"
++                >
++                  <div className="flex flex-wrap items-center justify-between gap-2">
++                    <div className="min-w-0 flex-1">
++                      <div className="flex flex-wrap items-center gap-1.5">
++                        <span className="text-xs font-medium text-theme-900 dark:text-theme-100 truncate">
++                          {cp.label}
++                        </span>
++                        <span
++                          className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ${
++                            isAuto
++                              ? "bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200"
++                              : "bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-200"
++                          }`}
++                        >
++                          {isAuto ? t("checkpointSourceAuto") : t("checkpointSourceManual")}
++                        </span>
++                      </div>
++                      <div className="text-[11px] text-theme-500 dark:text-theme-400 font-mono mt-0.5">
++                        {formatTimestamp(cp.createdAt, lang)} · {t("checkpointFilesCount", { count: cp.fileCount })}
++                      </div>
++                    </div>
++
++                    <div className="flex items-center gap-1.5 shrink-0">
++                      <button
++                        type="button"
++                        onClick={() => {
++                          setConfirmDeleteId("");
++                          setConfirmRestoreId(isConfirmingRestore ? "" : cp.id);
++                        }}
++                        disabled={isDisabled}
++                        className="rounded px-2.5 py-1 text-[11px] font-medium bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
++                      >
++                        {t("restore")}
++                      </button>
++                      <button
++                        type="button"
++                        onClick={() => {
++                          setConfirmRestoreId("");
++                          setConfirmDeleteId(isConfirmingDelete ? "" : cp.id);
++                        }}
++                        disabled={isDisabled}
++                        className="rounded px-2 py-1 text-[11px] font-medium border border-rose-300 dark:border-rose-700/60 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-50 cursor-pointer"
++                      >
++                        {t("deleteBtn")}
++                      </button>
++                    </div>
++                  </div>
++
++                  {isConfirmingRestore && (
++                    <div className="rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-300/70 dark:border-amber-700/60 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
++                      <span className="text-[11px] text-amber-900 dark:text-amber-200">
++                        {t("confirmRollbackPrompt")}
++                      </span>
++                      <div className="flex items-center gap-1.5">
++                        <button
++                          type="button"
++                          onClick={() => handleConfirmRollback(cp.id)}
++                          disabled={isDisabled}
++                          className="rounded px-2.5 py-1 text-[11px] font-medium bg-amber-600 text-white hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
++                        >
++                          {t("confirmRollback")}
++                        </button>
++                        <button
++                          type="button"
++                          onClick={() => setConfirmRestoreId("")}
++                          disabled={isDisabled}
++                          className="rounded px-2 py-1 text-[11px] border border-amber-400/50 text-amber-900 dark:text-amber-200 cursor-pointer"
++                        >
++                          {t("cancel")}
++                        </button>
++                      </div>
++                    </div>
++                  )}
++
++                  {isConfirmingDelete && (
++                    <div className="rounded bg-rose-50 dark:bg-rose-950/40 border border-rose-300/70 dark:border-rose-700/60 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
++                      <span className="text-[11px] text-rose-900 dark:text-rose-200">
++                        {t("confirmDeleteCheckpointPrompt")}
++                      </span>
++                      <div className="flex items-center gap-1.5">
++                        <button
++                          type="button"
++                          onClick={() => handleConfirmDelete(cp.id)}
++                          disabled={isDisabled}
++                          className="rounded px-2.5 py-1 text-[11px] font-medium bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
++                        >
++                          {t("confirmDelete")}
++                        </button>
++                        <button
++                          type="button"
++                          onClick={() => setConfirmDeleteId("")}
++                          disabled={isDisabled}
++                          className="rounded px-2 py-1 text-[11px] border border-rose-400/50 text-rose-900 dark:text-rose-200 cursor-pointer"
++                        >
++                          {t("cancel")}
++                        </button>
++                      </div>
++                    </div>
++                  )}
++                </div>
++              );
++            })}
++          </div>
++        )}
++      </div>
++    </div>
++  );
++}
 diff --git a/src/components/dopame/configHelpers.js b/src/components/dopame/configHelpers.js
 new file mode 100644
 index 0000000..f806308
@@ -4203,10 +4806,10 @@ index 0000000..f806308
 +}
 diff --git a/src/components/dopame/i18n.js b/src/components/dopame/i18n.js
 new file mode 100644
-index 0000000..814f8e8
+index 0000000..10200ed
 --- /dev/null
 +++ b/src/components/dopame/i18n.js
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,480 @@
 +import { useTranslation } from "next-i18next/pages";
 +import { useCallback, useMemo } from "react";
 +
@@ -4231,6 +4834,7 @@ index 0000000..814f8e8
 +    tabConfigFiles: "Config Files (9)",
 +    tabVariables: "Variables (.env)",
 +    tabAssets: "Assets (Icons & Wallpapers)",
++    tabSnapshots: "Snapshots",
 +
 +    // Quick Manage sub-tabs
 +    subServices: "Services ({{count}})",
@@ -4392,6 +4996,46 @@ index 0000000..814f8e8
 +    errRequiredAppName: "Please enter an app name.",
 +    errRequiredProtocol: "Please enter a protocol URI (e.g. vscode:// or weixin://).",
 +    errRequiredCommand: "Please enter an executable path or command.",
++
++    // Snapshots & Backup
++    snapshotsHint:
++      "Export all 9 config files + .env as a single JSON snapshot, save local checkpoints, or roll back safely. Every restore automatically creates a pre-restore safety checkpoint first.",
++    snapshotTransferTitle: "Full-Config Snapshot Transfer",
++    snapshotTransferDesc: "Includes services, bookmarks, widgets, settings, docker, kubernetes, proxmox, custom CSS/JS & .env.",
++    exportSnapshotJson: "Export Snapshot (JSON)",
++    importAndRestore: "Import & Restore",
++    confirmImportTitle: "Confirm Snapshot Restore",
++    confirmImportPrompt: "Restore \"{{name}}\" ({{count}} files) over current configuration?",
++    snapshotExportedAt: "Exported at",
++    preRestoreSafetyNote: "A pre-restore safety checkpoint of your current config will be saved automatically first.",
++    confirmRestore: "Confirm Restore",
++    createCheckpointTitle: "Save Local Checkpoint",
++    checkpointLabelPlaceholder: "Optional note (e.g. Before editing layout)",
++    createCheckpoint: "Create Checkpoint",
++    savedCheckpointsTitle: "Saved Checkpoints ({{count}})",
++    checkpointRetentionNote: "Keeps latest 15 checkpoints",
++    noCheckpoints: "No local checkpoints yet. Save one before making big changes.",
++    checkpointSourceManual: "Manual",
++    checkpointSourceAuto: "Pre-Restore",
++    checkpointFilesCount: "{{count}} files",
++    restore: "Restore",
++    confirmRollbackPrompt: "Roll back to this checkpoint? Current config will be auto-backed up first.",
++    confirmRollback: "Confirm Rollback",
++    confirmDeleteCheckpointPrompt: "Delete this checkpoint permanently?",
++    confirmDelete: "Confirm Delete",
++    statusSnapshotExported: "Exported configuration snapshot: {{file}}",
++    statusSnapshotExportCancelled: "Snapshot export cancelled.",
++    statusSnapshotRestored: "Restored {{count}} configuration files (pre-restore backup saved). Reloading dashboard...",
++    statusCheckpointCreated: "Saved checkpoint \"{{label}}\".",
++    statusCheckpointRolledBack: "Rolled back to \"{{label}}\" (pre-restore backup saved). Reloading dashboard...",
++    statusCheckpointDeleted: "Deleted checkpoint {{id}}.",
++    errSnapshotLoad: "Failed to load configuration snapshots.",
++    errSnapshotExport: "Failed to export configuration snapshot.",
++    errSnapshotInvalidJson: "Selected file is not valid JSON.",
++    errSnapshotInvalidStructure: "Invalid snapshot JSON: missing 'files' object.",
++    errSnapshotRestore: "Failed to restore configuration snapshot.",
++    errCheckpointCreate: "Failed to create local checkpoint.",
++    errCheckpointDelete: "Failed to delete checkpoint.",
 +  },
 +  "zh-Hans": {
 +    // Bottom toolbar
@@ -4413,6 +5057,7 @@ index 0000000..814f8e8
 +    tabConfigFiles: "配置文件 (9)",
 +    tabVariables: "环境变量 (.env)",
 +    tabAssets: "自定义资源",
++    tabSnapshots: "快照与回滚",
 +
 +    // Quick Manage sub-tabs
 +    subServices: "服务卡片 ({{count}})",
@@ -4573,6 +5218,46 @@ index 0000000..814f8e8
 +    errRequiredAppName: "请填写应用名称。",
 +    errRequiredProtocol: "请填写协议地址（如 vscode://、weixin://）。",
 +    errRequiredCommand: "请填写程序路径或命令。",
++
++    // Snapshots & Backup
++    snapshotsHint:
++      "支持将全部 9 份配置文件与 .env 打包导出为 JSON 快照、保存本地历史快照或一键回滚。每次恢复或回滚前都会自动创建一份「恢复前保护」快照。",
++    snapshotTransferTitle: "整包配置快照导出与恢复",
++    snapshotTransferDesc: "覆盖 services、bookmarks、widgets、settings、docker、kubernetes、proxmox、custom CSS/JS 与 .env。",
++    exportSnapshotJson: "导出配置快照",
++    importAndRestore: "导入快照恢复",
++    confirmImportTitle: "确认导入快照恢复",
++    confirmImportPrompt: "确认使用「{{name}}」（共 {{count}} 个文件）覆盖当前配置？",
++    snapshotExportedAt: "导出时间",
++    preRestoreSafetyNote: "覆盖前将自动把当前配置保存为一份「恢复前保护」快照，防止误操作。",
++    confirmRestore: "确认恢复",
++    createCheckpointTitle: "保存当前本地快照",
++    checkpointLabelPlaceholder: "可选备注（例如：修改布局前备份）",
++    createCheckpoint: "保存当前快照",
++    savedCheckpointsTitle: "本地历史快照 ({{count}})",
++    checkpointRetentionNote: "最多自动保留最近 15 份",
++    noCheckpoints: "暂无本地快照，建议在大幅修改配置前先保存一份。",
++    checkpointSourceManual: "手动快照",
++    checkpointSourceAuto: "恢复前保护",
++    checkpointFilesCount: "{{count}} 个文件",
++    restore: "回滚",
++    confirmRollbackPrompt: "确认回滚到此快照？系统会先自动备份当前配置。",
++    confirmRollback: "确认回滚",
++    confirmDeleteCheckpointPrompt: "确认永久删除此本地快照？",
++    confirmDelete: "确认删除",
++    statusSnapshotExported: "已导出配置快照：{{file}}",
++    statusSnapshotExportCancelled: "已取消导出快照。",
++    statusSnapshotRestored: "已恢复 {{count}} 份配置文件（已自动创建恢复前保护快照），正在刷新面板...",
++    statusCheckpointCreated: "已保存本地快照「{{label}}」。",
++    statusCheckpointRolledBack: "已回滚至「{{label}}」（已自动创建恢复前保护快照），正在刷新面板...",
++    statusCheckpointDeleted: "已删除快照 {{id}}。",
++    errSnapshotLoad: "加载快照列表失败。",
++    errSnapshotExport: "导出配置快照失败。",
++    errSnapshotInvalidJson: "所选文件不是合法的 JSON。",
++    errSnapshotInvalidStructure: "快照格式无效：缺少 files 字段。",
++    errSnapshotRestore: "恢复配置快照失败。",
++    errCheckpointCreate: "保存本地快照失败。",
++    errCheckpointDelete: "删除本地快照失败。",
 +  },
 +};
 +
@@ -6934,11 +7619,471 @@ index 0000000..1d6260c
 +}
 +
 +export default withAllowedHost(handler);
+diff --git a/src/pages/api/dopame/snapshot.js b/src/pages/api/dopame/snapshot.js
+new file mode 100644
+index 0000000..ab8d972
+--- /dev/null
++++ b/src/pages/api/dopame/snapshot.js
+@@ -0,0 +1,454 @@
++import { randomBytes } from "crypto";
++import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "fs";
++import { dirname, join, resolve, sep } from "path";
++
++import { withAllowedHost } from "utils/auth";
++import checkAndCopyConfig, { CONF_DIR, invalidateEnvCache } from "utils/config/config";
++import { invalidateDashboardData } from "utils/config/dashboard";
++import { loadYaml } from "utils/config/yaml";
++
++export const config = {
++  api: {
++    bodyParser: {
++      sizeLimit: "4mb",
++    },
++  },
++};
++
++const YAML_FILES = [
++  "services.yaml",
++  "bookmarks.yaml",
++  "widgets.yaml",
++  "settings.yaml",
++  "docker.yaml",
++  "kubernetes.yaml",
++  "proxmox.yaml",
++];
++const RAW_FILES = ["custom.css", "custom.js"];
++const ENV_FILES = [".env"];
++const ALLOWED_FILES = [...YAML_FILES, ...RAW_FILES, ...ENV_FILES];
++const MAX_CHECKPOINTS = 15;
++const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{2,80}$/;
++
++const SNAPSHOTS_DIR = process.env.ACDE_APP_DATA
++  ? join(/* turbopackIgnore: true */ process.env.ACDE_APP_DATA, "snapshots")
++  : join(/* turbopackIgnore: true */ dirname(/* turbopackIgnore: true */ CONF_DIR), "snapshots");
++
++function validateDotEnv(content) {
++  const lines = content.split(/\r?\n/);
++  for (let i = 0; i < lines.length; i += 1) {
++    const trimmed = lines[i].trim();
++    if (!trimmed || trimmed.startsWith("#")) continue;
++    const eqIndex = trimmed.indexOf("=");
++    if (eqIndex <= 0) {
++      return `Invalid .env syntax on line ${i + 1}: expected KEY=VALUE`;
++    }
++    const key = trimmed.slice(0, eqIndex).trim();
++    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
++      return `Invalid variable name "${key}" on line ${i + 1}`;
++    }
++  }
++  return null;
++}
++
++function resolveCheckpointPath(id) {
++  if (typeof id !== "string" || !SAFE_ID_RE.test(id)) {
++    return null;
++  }
++  const baseDir = resolve(/* turbopackIgnore: true */ SNAPSHOTS_DIR);
++  const fullPath = resolve(/* turbopackIgnore: true */ baseDir, `${id}.json`);
++  if (!fullPath.startsWith(baseDir + sep)) {
++    return null;
++  }
++  return fullPath;
++}
++
++function readCurrentFiles() {
++  const files = {};
++  for (const file of ALLOWED_FILES) {
++    checkAndCopyConfig(file);
++    const filePath = join(/* turbopackIgnore: true */ CONF_DIR, file);
++    files[file] = existsSync(/* turbopackIgnore: true */ filePath)
++      ? readFileSync(/* turbopackIgnore: true */ filePath, "utf8")
++      : "";
++  }
++  return files;
++}
++
++function validateSnapshotPayload(snapshot) {
++  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
++    return { error: "Snapshot payload must be a JSON object." };
++  }
++  if (snapshot.schemaVersion !== 1) {
++    return { error: "Unsupported snapshot schemaVersion (expected 1)." };
++  }
++  if (snapshot.app !== undefined && snapshot.app !== "homepage") {
++    return { error: `Invalid snapshot app "${String(snapshot.app)}" (expected "homepage").` };
++  }
++  if (!snapshot.files || typeof snapshot.files !== "object" || Array.isArray(snapshot.files)) {
++    return { error: "Snapshot must contain a valid 'files' object." };
++  }
++
++  const keys = Object.keys(snapshot.files);
++  if (keys.length === 0) {
++    return { error: "Snapshot 'files' object cannot be empty." };
++  }
++
++  const validatedFiles = {};
++  for (const file of keys) {
++    if (!ALLOWED_FILES.includes(file)) {
++      return { error: `Unsupported file "${file}" in snapshot.`, file };
++    }
++    const content = snapshot.files[file];
++    if (typeof content !== "string") {
++      return { error: `Content for "${file}" must be a UTF-8 string.`, file };
++    }
++
++    if (YAML_FILES.includes(file)) {
++      let parsed;
++      try {
++        parsed = loadYaml(content);
++      } catch (error) {
++        const line = typeof error?.mark?.line === "number" ? error.mark.line + 1 : null;
++        const column = typeof error?.mark?.column === "number" ? error.mark.column + 1 : null;
++        const loc = line ? ` (Line ${line}${column ? `, Col ${column}` : ""})` : "";
++        return {
++          error: `Invalid YAML syntax in ${file}${loc}: ${error?.reason || error?.message || "parse error"}`,
++          file,
++          line,
++          column,
++        };
++      }
++
++      if ((file === "bookmarks.yaml" || file === "services.yaml") && parsed !== undefined && parsed !== null) {
++        if (!Array.isArray(parsed)) {
++          return { error: `${file} must be a YAML list of groups.`, file };
++        }
++        for (const group of parsed) {
++          if (!group || typeof group !== "object" || Array.isArray(group)) {
++            return { error: `Each group entry in ${file} must be a YAML mapping.`, file };
++          }
++          const entries = Object.values(group);
++          if (entries.length === 0 || !Array.isArray(entries[0])) {
++            return { error: `Each group in ${file} must map to a list of items.`, file };
++          }
++        }
++      } else if (file === "widgets.yaml" && parsed !== undefined && parsed !== null) {
++        if (!Array.isArray(parsed)) {
++          return { error: "widgets.yaml must be a YAML list.", file };
++        }
++      } else if (file === "settings.yaml" && parsed !== undefined && parsed !== null) {
++        if (typeof parsed !== "object" || Array.isArray(parsed)) {
++          return { error: "settings.yaml must be a YAML mapping.", file };
++        }
++      }
++    } else if (ENV_FILES.includes(file)) {
++      const envError = validateDotEnv(content);
++      if (envError) {
++        return { error: `${file}: ${envError}`, file };
++      }
++    }
++
++    validatedFiles[file] = content;
++  }
++
++  return { files: validatedFiles };
++}
++
++function atomicWriteUtf8(targetPath, content) {
++  const dir = dirname(/* turbopackIgnore: true */ targetPath);
++  if (!existsSync(/* turbopackIgnore: true */ dir)) {
++    mkdirSync(/* turbopackIgnore: true */ dir, { recursive: true });
++  }
++  const tmpPath = `${targetPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
++  writeFileSync(/* turbopackIgnore: true */ tmpPath, content, "utf8");
++  try {
++    renameSync(/* turbopackIgnore: true */ tmpPath, /* turbopackIgnore: true */ targetPath);
++  } catch {
++    writeFileSync(/* turbopackIgnore: true */ targetPath, content, "utf8");
++    try {
++      unlinkSync(/* turbopackIgnore: true */ tmpPath);
++    } catch {
++      // ignore temp cleanup errors
++    }
++  }
++}
++
++function listCheckpoints() {
++  if (!existsSync(/* turbopackIgnore: true */ SNAPSHOTS_DIR)) {
++    return [];
++  }
++  const entries = readdirSync(/* turbopackIgnore: true */ SNAPSHOTS_DIR);
++  const items = [];
++  for (const name of entries) {
++    if (!name.endsWith(".json")) continue;
++    const id = name.slice(0, -5);
++    const fullPath = resolveCheckpointPath(id);
++    if (!fullPath) continue;
++    try {
++      const parsed = JSON.parse(readFileSync(/* turbopackIgnore: true */ fullPath, "utf8"));
++      if (!parsed || typeof parsed !== "object" || !parsed.files) continue;
++      items.push({
++        id,
++        label: typeof parsed.label === "string" && parsed.label.trim() ? parsed.label.trim() : id,
++        createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : parsed.exportedAt || "",
++        fileCount: Object.keys(parsed.files || {}).length,
++        source: typeof parsed.source === "string" ? parsed.source : "manual",
++      });
++    } catch {
++      // skip malformed snapshot files
++    }
++  }
++  items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
++  return items;
++}
++
++function pruneOldCheckpoints() {
++  const items = listCheckpoints();
++  if (items.length <= MAX_CHECKPOINTS) return;
++  const toDelete = items.slice(MAX_CHECKPOINTS);
++  for (const item of toDelete) {
++    const fullPath = resolveCheckpointPath(item.id);
++    if (!fullPath) continue;
++    try {
++      unlinkSync(/* turbopackIgnore: true */ fullPath);
++    } catch {
++      // ignore pruning error
++    }
++  }
++}
++
++function createCheckpoint({ label, source = "manual" } = {}) {
++  const now = new Date();
++  const createdAt = now.toISOString();
++  const stamp = createdAt.replace(/[-:]/g, "").replace(/\..+$/, "").replace("T", "-");
++  const suffix = randomBytes(3).toString("hex");
++  const id = `snap-${stamp}-${suffix}`.toLowerCase();
++  const cleanLabel =
++    typeof label === "string" && label.trim()
++      ? label.trim().slice(0, 80)
++      : source === "pre-restore"
++        ? "Auto backup before restore"
++        : "Manual checkpoint";
++
++  const files = readCurrentFiles();
++  const payload = {
++    schemaVersion: 1,
++    app: "homepage",
++    id,
++    label: cleanLabel,
++    source,
++    createdAt,
++    exportedAt: createdAt,
++    fileCount: Object.keys(files).length,
++    files,
++  };
++
++  const fullPath = resolveCheckpointPath(id);
++  atomicWriteUtf8(fullPath, `${JSON.stringify(payload, null, 2)}\n`);
++  pruneOldCheckpoints();
++
++  return {
++    id,
++    label: cleanLabel,
++    createdAt,
++    fileCount: payload.fileCount,
++    source,
++  };
++}
++
++function applyFiles(validatedFiles) {
++  if (!existsSync(/* turbopackIgnore: true */ CONF_DIR)) {
++    mkdirSync(/* turbopackIgnore: true */ CONF_DIR, { recursive: true });
++  }
++  for (const [file, content] of Object.entries(validatedFiles)) {
++    const targetPath = join(/* turbopackIgnore: true */ CONF_DIR, file);
++    atomicWriteUtf8(targetPath, content);
++  }
++  invalidateEnvCache();
++  invalidateDashboardData();
++}
++
++async function handler(req, res) {
++  if (req.method === "GET") {
++    try {
++      const requestedId = typeof req.query?.id === "string" ? req.query.id.trim() : "";
++      if (requestedId) {
++        const checkpointPath = resolveCheckpointPath(requestedId);
++        if (!checkpointPath) {
++          return res.status(400).json({ ok: false, error: "Invalid snapshot id." });
++        }
++        if (!existsSync(/* turbopackIgnore: true */ checkpointPath)) {
++          return res.status(404).json({ ok: false, error: "Snapshot checkpoint not found." });
++        }
++        const parsed = JSON.parse(readFileSync(/* turbopackIgnore: true */ checkpointPath, "utf8"));
++        return res.status(200).json({ ok: true, snapshot: parsed, snapshotsDir: SNAPSHOTS_DIR });
++      }
++
++      const files = readCurrentFiles();
++      const exportedAt = new Date().toISOString();
++      return res.status(200).json({
++        ok: true,
++        snapshotsDir: SNAPSHOTS_DIR,
++        configDir: CONF_DIR,
++        snapshot: {
++          schemaVersion: 1,
++          app: "homepage",
++          exportedAt,
++          files,
++        },
++        checkpoints: listCheckpoints(),
++      });
++    } catch (error) {
++      return res.status(500).json({
++        ok: false,
++        error: error?.message || "Failed to read configuration snapshot.",
++      });
++    }
++  }
++
++  if (req.method === "POST") {
++    const { action, label, snapshot, id } = req.body || {};
++
++    if (action === "create") {
++      try {
++        const checkpoint = createCheckpoint({ label, source: "manual" });
++        return res.status(200).json({
++          ok: true,
++          checkpoint,
++          checkpoints: listCheckpoints(),
++          snapshotsDir: SNAPSHOTS_DIR,
++        });
++      } catch (error) {
++        return res.status(500).json({
++          ok: false,
++          error: error?.message || "Failed to create snapshot checkpoint.",
++        });
++      }
++    }
++
++    if (action === "restore") {
++      const validation = validateSnapshotPayload(snapshot);
++      if (validation.error) {
++        return res.status(400).json({
++          ok: false,
++          error: validation.error,
++          file: validation.file || null,
++          line: validation.line || null,
++          column: validation.column || null,
++        });
++      }
++
++      try {
++        const preRestoreCheckpoint = createCheckpoint({
++          label: "Auto backup before JSON restore",
++          source: "pre-restore",
++        });
++        applyFiles(validation.files);
++        return res.status(200).json({
++          ok: true,
++          restoredFiles: Object.keys(validation.files),
++          preRestoreCheckpoint,
++          checkpoints: listCheckpoints(),
++          configDir: CONF_DIR,
++          snapshotsDir: SNAPSHOTS_DIR,
++        });
++      } catch (error) {
++        return res.status(500).json({
++          ok: false,
++          error: error?.message || "Failed to restore configuration snapshot.",
++        });
++      }
++    }
++
++    if (action === "restore_checkpoint") {
++      const checkpointPath = resolveCheckpointPath(id);
++      if (!checkpointPath) {
++        return res.status(400).json({ ok: false, error: "Invalid snapshot id." });
++      }
++      if (!existsSync(/* turbopackIgnore: true */ checkpointPath)) {
++        return res.status(404).json({ ok: false, error: "Snapshot checkpoint not found." });
++      }
++
++      let parsed;
++      try {
++        parsed = JSON.parse(readFileSync(/* turbopackIgnore: true */ checkpointPath, "utf8"));
++      } catch {
++        return res.status(400).json({ ok: false, error: "Stored snapshot file is not valid JSON." });
++      }
++
++      const validation = validateSnapshotPayload(parsed);
++      if (validation.error) {
++        return res.status(400).json({
++          ok: false,
++          error: validation.error,
++          file: validation.file || null,
++          line: validation.line || null,
++          column: validation.column || null,
++        });
++      }
++
++      try {
++        const targetLabel = typeof parsed.label === "string" && parsed.label.trim() ? parsed.label.trim() : id;
++        const preRestoreCheckpoint = createCheckpoint({
++          label: `Auto backup before rollback (${targetLabel})`,
++          source: "pre-restore",
++        });
++        applyFiles(validation.files);
++        return res.status(200).json({
++          ok: true,
++          restoredFrom: {
++            id,
++            label: targetLabel,
++            createdAt: parsed.createdAt || parsed.exportedAt || "",
++          },
++          restoredFiles: Object.keys(validation.files),
++          preRestoreCheckpoint,
++          checkpoints: listCheckpoints(),
++          configDir: CONF_DIR,
++          snapshotsDir: SNAPSHOTS_DIR,
++        });
++      } catch (error) {
++        return res.status(500).json({
++          ok: false,
++          error: error?.message || "Failed to restore snapshot checkpoint.",
++        });
++      }
++    }
++
++    if (action === "delete_checkpoint") {
++      const checkpointPath = resolveCheckpointPath(id);
++      if (!checkpointPath) {
++        return res.status(400).json({ ok: false, error: "Invalid snapshot id." });
++      }
++      if (!existsSync(/* turbopackIgnore: true */ checkpointPath)) {
++        return res.status(404).json({ ok: false, error: "Snapshot checkpoint not found." });
++      }
++
++      try {
++        unlinkSync(/* turbopackIgnore: true */ checkpointPath);
++        return res.status(200).json({
++          ok: true,
++          deletedId: id,
++          checkpoints: listCheckpoints(),
++          snapshotsDir: SNAPSHOTS_DIR,
++        });
++      } catch (error) {
++        return res.status(500).json({
++          ok: false,
++          error: error?.message || "Failed to delete snapshot checkpoint.",
++        });
++      }
++    }
++
++    return res.status(400).json({
++      ok: false,
++      error: "Invalid action. Expected one of: create, restore, restore_checkpoint, delete_checkpoint.",
++    });
++  }
++
++  res.setHeader("Allow", ["GET", "POST"]);
++  return res.status(405).json({ ok: false, error: "Method Not Allowed" });
++}
++
++export default withAllowedHost(handler);
 diff --git a/src/pages/index.jsx b/src/pages/index.jsx
-index 81c5abf..97551f0 100644
+index 81c5abf..39ec958 100644
 --- a/src/pages/index.jsx
 +++ b/src/pages/index.jsx
-@@ -177,9 +177,22 @@ function Home({ initialSettings }) {
+@@ -177,9 +177,28 @@ function Home({ initialSettings }) {
    const { data: bookmarks } = useSWR("/api/bookmarks");
    const { data: widgets } = useSWR("/api/widgets");
 
@@ -6955,6 +8100,12 @@ index 81c5abf..97551f0 100644
 +      type: "custom",
 +    },
 +    {
++      name: "Snapshots & Backup / 快照与回滚",
++      description: "Export, restore, or roll back config snapshots · 导出、导入与一键回滚配置快照",
++      href: "dopame-cmd://snapshots",
++      type: "custom",
++    },
++    {
 +      name: "Switch Language / 切换语言 (EN ↔ 中文)",
 +      description: "Toggle English and Simplified Chinese · 一键切换中英文界面",
 +      href: "dopame-cmd://toggle-language",
@@ -6964,7 +8115,7 @@ index 81c5abf..97551f0 100644
 
    useEffect(() => {
      const language = normalizeLanguage(settings.language);
-@@ -205,6 +218,21 @@ function Home({ initialSettings }) {
+@@ -205,6 +224,21 @@ function Home({ initialSettings }) {
      if (quicklaunchDisabled) return undefined;
 
      function handleKeyDown(e) {
@@ -6986,7 +8137,7 @@ index 81c5abf..97551f0 100644
        if (e.target.tagName === "BODY" || e.target.id === "inner_wrapper") {
          if (
            (e.key.length === 1 &&
-@@ -229,12 +257,26 @@ function Home({ initialSettings }) {
+@@ -229,12 +263,26 @@ function Home({ initialSettings }) {
        }
      }
 
@@ -7014,7 +8165,7 @@ index 81c5abf..97551f0 100644
 
    const tabs = useMemo(
      () => [
-@@ -252,7 +294,7 @@ function Home({ initialSettings }) {
+@@ -252,7 +300,7 @@ function Home({ initialSettings }) {
        const initialTab = asPath.substring(asPath.indexOf("#") + 1);
        setActiveTab(initialTab === "/" ? slugifyAndEncode(tabs["0"]) : initialTab);
      }
@@ -7023,7 +8174,7 @@ index 81c5abf..97551f0 100644
 
    const servicesAndBookmarksGroups = useMemo(() => {
      const tabGroupFilter = (g) => g && [activeTab, ""].includes(slugifyAndEncode(settings.layout?.[g.name]?.tab));
-@@ -529,6 +571,27 @@ export default function Wrapper({ initialSettings, fallback }) {
+@@ -529,6 +577,27 @@ export default function Wrapper({ initialSettings, fallback }) {
      body.style.backgroundAttachment = "";
    }, [backgroundImage, opacity, theme, color, initialSettings.color, initialSettings.font]);
 
@@ -7051,7 +8202,7 @@ index 81c5abf..97551f0 100644
    return (
      <>
        {backgroundImage && (
-@@ -537,21 +600,13 @@ export default function Wrapper({ initialSettings, fallback }) {
+@@ -537,21 +606,13 @@ export default function Wrapper({ initialSettings, fallback }) {
            aria-hidden="true"
            style={{
              backgroundImage: `linear-gradient(rgb(var(--bg-color) / ${opacity}), rgb(var(--bg-color) / ${opacity})), url('${backgroundImage}')`,

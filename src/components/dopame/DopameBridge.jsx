@@ -4,6 +4,7 @@ import { useSWRConfig } from "swr";
 
 import DopameSelect from "./DopameSelect";
 import QuickManagePanel from "./QuickManagePanel";
+import SnapshotsPanel from "./SnapshotsPanel";
 import {
   SAFE_APP_PROTOCOLS,
   YAML_SNIPPETS,
@@ -131,6 +132,9 @@ export default function DopameBridge() {
   const [activeModalTab, setActiveModalTab] = useState("quick");
   const [configDir, setConfigDir] = useState("");
   const [assetsDir, setAssetsDir] = useState("");
+  const [snapshotsDir, setSnapshotsDir] = useState("");
+  const [checkpoints, setCheckpoints] = useState([]);
+  const [snapshotsLoading, setSnapshotsLoading] = useState(false);
   const [files, setFiles] = useState({});
   const [selectedFile, setSelectedFile] = useState("services.yaml");
   const [editorContent, setEditorContent] = useState("");
@@ -388,12 +392,39 @@ export default function DopameBridge() {
     [selectedFile, t],
   );
 
+  const loadSnapshots = useCallback(async () => {
+    setSnapshotsLoading(true);
+    try {
+      const response = await fetch("/api/dopame/snapshot");
+      const data = await response.json();
+      if (!response.ok || !data?.ok) {
+        throw new Error(data?.error || `HTTP ${response.status}`);
+      }
+      setCheckpoints(Array.isArray(data.checkpoints) ? data.checkpoints : []);
+      setSnapshotsDir(data.snapshotsDir || "");
+    } catch (err) {
+      setErrorMessage(err?.message || t("errSnapshotLoad"));
+    } finally {
+      setSnapshotsLoading(false);
+    }
+  }, [t]);
+
   const handleOpenEditor = useCallback(() => {
     setIsOpen(true);
     loadConfigFiles(selectedFile);
     loadAssets();
+    loadSnapshots();
     fetchInstalledApps();
-  }, [fetchInstalledApps, loadAssets, loadConfigFiles, selectedFile]);
+  }, [fetchInstalledApps, loadAssets, loadConfigFiles, loadSnapshots, selectedFile]);
+
+  const handleOpenSnapshots = useCallback(() => {
+    setActiveModalTab("snapshots");
+    setIsOpen(true);
+    setErrorMessage("");
+    setStatusMessage("");
+    loadConfigFiles(selectedFile);
+    loadSnapshots();
+  }, [loadConfigFiles, loadSnapshots, selectedFile]);
 
   const handleCloseEditor = useCallback(() => {
     setIsOpen(false);
@@ -476,14 +507,17 @@ export default function DopameBridge() {
 
   useEffect(() => {
     const onOpenConfig = () => handleOpenEditor();
+    const onOpenSnapshots = () => handleOpenSnapshots();
     const onToggleLanguage = () => handleToggleLanguage();
     window.addEventListener("dopame:open-config", onOpenConfig);
+    window.addEventListener("dopame:open-snapshots", onOpenSnapshots);
     window.addEventListener("dopame:toggle-language", onToggleLanguage);
     return () => {
       window.removeEventListener("dopame:open-config", onOpenConfig);
+      window.removeEventListener("dopame:open-snapshots", onOpenSnapshots);
       window.removeEventListener("dopame:toggle-language", onToggleLanguage);
     };
-  }, [handleOpenEditor, handleToggleLanguage]);
+  }, [handleOpenEditor, handleOpenSnapshots, handleToggleLanguage]);
 
   const handleSaveConfig = useCallback(async () => {
     const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
@@ -709,6 +743,10 @@ export default function DopameBridge() {
         const raw = typeof url === "string" ? url : url?.toString?.();
         if (raw === "dopame-cmd://config") {
           window.dispatchEvent(new CustomEvent("dopame:open-config"));
+          return null;
+        }
+        if (raw === "dopame-cmd://snapshots") {
+          window.dispatchEvent(new CustomEvent("dopame:open-snapshots"));
           return null;
         }
         if (raw === "dopame-cmd://toggle-language") {
@@ -1268,9 +1306,17 @@ export default function DopameBridge() {
             <div className="flex items-center justify-between px-4 py-3 border-b border-theme-200 dark:border-white/10">
               <div>
                 <h2 className="text-sm font-semibold">{t("modalTitle")}</h2>
-                {(activeModalTab === "assets" ? assetsDir : configDir) && (
+                {(activeModalTab === "assets"
+                  ? assetsDir
+                  : activeModalTab === "snapshots"
+                    ? snapshotsDir
+                    : configDir) && (
                   <p className="text-xs text-theme-500 dark:text-theme-400 font-mono truncate max-w-xl">
-                    {activeModalTab === "assets" ? assetsDir : configDir}
+                    {activeModalTab === "assets"
+                      ? assetsDir
+                      : activeModalTab === "snapshots"
+                        ? snapshotsDir
+                        : configDir}
                   </p>
                 )}
               </div>
@@ -1294,6 +1340,7 @@ export default function DopameBridge() {
                 { id: "configs", label: t("tabConfigFiles") },
                 { id: "env", label: t("tabVariables") },
                 { id: "assets", label: t("tabAssets") },
+                { id: "snapshots", label: t("tabSnapshots") },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -1559,6 +1606,32 @@ export default function DopameBridge() {
                 </div>
               )}
 
+              {activeModalTab === "snapshots" && (
+                <SnapshotsPanel
+                  checkpoints={checkpoints}
+                  loading={snapshotsLoading}
+                  busy={loading || saving}
+                  onCheckpointsChanged={(nextList, nextDir) => {
+                    setCheckpoints(nextList);
+                    if (nextDir) setSnapshotsDir(nextDir);
+                  }}
+                  onRestored={async (msg) => {
+                    setErrorMessage("");
+                    setStatusMessage(msg);
+                    await loadConfigFiles(selectedFile);
+                    await refreshDashboardCaches(true);
+                  }}
+                  onNotice={(msg) => {
+                    setErrorMessage("");
+                    setStatusMessage(msg);
+                  }}
+                  onError={(msg) => {
+                    setStatusMessage("");
+                    setErrorMessage(msg);
+                  }}
+                />
+              )}
+
               {errorMessage && (
                 <div
                   role="alert"
@@ -1581,8 +1654,12 @@ export default function DopameBridge() {
             <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-theme-200 dark:border-white/10">
               <button
                 type="button"
-                onClick={() => (activeModalTab === "assets" ? loadAssets() : loadConfigFiles(selectedFile))}
-                disabled={loading || saving || uploadingAsset}
+                onClick={() => {
+                  if (activeModalTab === "assets") loadAssets();
+                  else if (activeModalTab === "snapshots") loadSnapshots();
+                  else loadConfigFiles(selectedFile);
+                }}
+                disabled={loading || saving || uploadingAsset || snapshotsLoading}
                 className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
                 {t("reload")}
@@ -1593,7 +1670,7 @@ export default function DopameBridge() {
                 disabled={saving || uploadingAsset}
                 className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
-                {activeModalTab === "quick" ? t("done") : t("cancel")}
+                {activeModalTab === "quick" || activeModalTab === "snapshots" ? t("done") : t("cancel")}
               </button>
               {(activeModalTab === "configs" || activeModalTab === "env") && (
                 <button
