@@ -177,24 +177,26 @@ function Home({ initialSettings }) {
   const { data: bookmarks } = useSWR("/api/bookmarks");
   const { data: widgets } = useSWR("/api/widgets");
 
+  const isZh = normalizeLanguage(i18n?.resolvedLanguage || i18n?.language || settings?.language) === "zh-Hans";
+
   const servicesAndBookmarks = [
     ...bookmarks.map((bg) => bg.bookmarks).flat(),
     ...getAllServices(services),
     {
-      name: "Edit Config / 配置中心",
-      description: "Open Dopame visual configuration center · 打开可视化配置中心",
+      name: isZh ? "配置中心" : "Edit Config",
+      description: isZh ? "打开可视化配置中心" : "Open visual configuration center",
       href: "dopame-cmd://config",
       type: "custom",
     },
     {
-      name: "Snapshots & Backup / 快照与回滚",
-      description: "Export, restore, or roll back config snapshots · 导出、导入与一键回滚配置快照",
+      name: isZh ? "快照与回滚" : "Snapshots & Backup",
+      description: isZh ? "导出、导入与一键回滚配置快照" : "Export, restore, or roll back config snapshots",
       href: "dopame-cmd://snapshots",
       type: "custom",
     },
     {
-      name: "Switch Language / 切换语言 (EN ↔ 中文)",
-      description: "Toggle English and Simplified Chinese · 一键切换中英文界面",
+      name: isZh ? "切换语言" : "Switch Language",
+      description: isZh ? "切换简体中文与英文界面" : "Toggle between English and Simplified Chinese",
       href: "dopame-cmd://toggle-language",
       type: "custom",
     },

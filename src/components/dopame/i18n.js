@@ -187,7 +187,7 @@ const DICTIONARY = {
 
     // Snapshots & Backup
     snapshotsHint:
-      "Export all 9 config files + .env as a single JSON snapshot, save local checkpoints, or roll back safely. Every restore automatically creates a pre-restore safety checkpoint first.",
+      "Export all 9 config files + .env as a single JSON snapshot, save local checkpoints, or roll back along the timeline. JSON restore auto-creates a pre-restore backup; rolling back to a checkpoint keeps it and earlier checkpoints while removing newer ones.",
     snapshotTransferTitle: "Full-Config Snapshot Transfer",
     snapshotTransferDesc: "Includes services, bookmarks, widgets, settings, docker, kubernetes, proxmox, custom CSS/JS & .env.",
     exportSnapshotJson: "Export Snapshot (JSON)",
@@ -207,7 +207,8 @@ const DICTIONARY = {
     checkpointSourceAuto: "Pre-Restore",
     checkpointFilesCount: "{{count}} files",
     restore: "Restore",
-    confirmRollbackPrompt: "Roll back to this checkpoint? Current config will be auto-backed up first.",
+    confirmRollbackPrompt: "Roll back to this checkpoint?",
+    confirmRollbackPrunePrompt: "Roll back to this checkpoint? {{count}} newer checkpoint(s) created after it will be deleted.",
     confirmRollback: "Confirm Rollback",
     confirmDeleteCheckpointPrompt: "Delete this checkpoint permanently?",
     confirmDelete: "Confirm Delete",
@@ -215,7 +216,8 @@ const DICTIONARY = {
     statusSnapshotExportCancelled: "Snapshot export cancelled.",
     statusSnapshotRestored: "Restored {{count}} configuration files (pre-restore backup saved). Reloading dashboard...",
     statusCheckpointCreated: "Saved checkpoint \"{{label}}\".",
-    statusCheckpointRolledBack: "Rolled back to \"{{label}}\" (pre-restore backup saved). Reloading dashboard...",
+    statusCheckpointRolledBack: "Rolled back to \"{{label}}\". Reloading dashboard...",
+    statusCheckpointRolledBackPruned: "Rolled back to \"{{label}}\" and removed {{count}} newer checkpoint(s). Reloading dashboard...",
     statusCheckpointDeleted: "Deleted checkpoint {{id}}.",
     errSnapshotLoad: "Failed to load configuration snapshots.",
     errSnapshotExport: "Failed to export configuration snapshot.",
@@ -409,7 +411,7 @@ const DICTIONARY = {
 
     // Snapshots & Backup
     snapshotsHint:
-      "支持将全部 9 份配置文件与 .env 打包导出为 JSON 快照、保存本地历史快照或一键回滚。每次恢复或回滚前都会自动创建一份「恢复前保护」快照。",
+      "支持将全部 9 份配置文件与 .env 打包导出为 JSON 快照、保存本地历史快照或按时间线一键回滚。导入 JSON 恢复前会自动创建「恢复前保护」快照；回滚至本地快照时保留该回滚点及更早快照，并自动删除其后快照。",
     snapshotTransferTitle: "整包配置快照导出与恢复",
     snapshotTransferDesc: "覆盖 services、bookmarks、widgets、settings、docker、kubernetes、proxmox、custom CSS/JS 与 .env。",
     exportSnapshotJson: "导出配置快照",
@@ -429,7 +431,8 @@ const DICTIONARY = {
     checkpointSourceAuto: "恢复前保护",
     checkpointFilesCount: "{{count}} 个文件",
     restore: "回滚",
-    confirmRollbackPrompt: "确认回滚到此快照？系统会先自动备份当前配置。",
+    confirmRollbackPrompt: "确认回滚到此快照？",
+    confirmRollbackPrunePrompt: "确认回滚到此快照？其后产生的 {{count}} 份快照将被一并删除。",
     confirmRollback: "确认回滚",
     confirmDeleteCheckpointPrompt: "确认永久删除此本地快照？",
     confirmDelete: "确认删除",
@@ -437,7 +440,8 @@ const DICTIONARY = {
     statusSnapshotExportCancelled: "已取消导出快照。",
     statusSnapshotRestored: "已恢复 {{count}} 份配置文件（已自动创建恢复前保护快照），正在刷新面板...",
     statusCheckpointCreated: "已保存本地快照「{{label}}」。",
-    statusCheckpointRolledBack: "已回滚至「{{label}}」（已自动创建恢复前保护快照），正在刷新面板...",
+    statusCheckpointRolledBack: "已回滚至「{{label}}」，正在刷新面板...",
+    statusCheckpointRolledBackPruned: "已回滚至「{{label}}」并删除其后 {{count}} 份快照，正在刷新面板...",
     statusCheckpointDeleted: "已删除快照 {{id}}。",
     errSnapshotLoad: "加载快照列表失败。",
     errSnapshotExport: "导出配置快照失败。",

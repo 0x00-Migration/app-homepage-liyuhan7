@@ -245,10 +245,16 @@ export default function SnapshotsPanel({
       if (Array.isArray(data.checkpoints)) {
         onCheckpointsChanged(data.checkpoints, data.snapshotsDir);
       }
+      const prunedCount = typeof data.prunedCount === "number" ? data.prunedCount : 0;
       await onRestored(
-        t("statusCheckpointRolledBack", {
-          label: data.restoredFrom?.label || id,
-        }),
+        prunedCount > 0
+          ? t("statusCheckpointRolledBackPruned", {
+              label: data.restoredFrom?.label || id,
+              count: prunedCount,
+            })
+          : t("statusCheckpointRolledBack", {
+              label: data.restoredFrom?.label || id,
+            }),
       );
     } catch (err) {
       onError(err?.message || t("errSnapshotRestore"));
@@ -402,10 +408,11 @@ export default function SnapshotsPanel({
           <p className="text-xs text-theme-500 dark:text-theme-400 py-2">{t("noCheckpoints")}</p>
         ) : (
           <div className="flex flex-col gap-2 max-h-60 overflow-y-auto pr-1">
-            {checkpoints.map((cp) => {
+            {checkpoints.map((cp, index) => {
               const isConfirmingRestore = confirmRestoreId === cp.id;
               const isConfirmingDelete = confirmDeleteId === cp.id;
               const isAuto = cp.source === "pre-restore";
+              const newerCount = index;
               return (
                 <div
                   key={cp.id}
@@ -461,7 +468,9 @@ export default function SnapshotsPanel({
                   {isConfirmingRestore && (
                     <div className="rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-300/70 dark:border-amber-700/60 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] text-amber-900 dark:text-amber-200">
-                        {t("confirmRollbackPrompt")}
+                        {newerCount > 0
+                          ? t("confirmRollbackPrunePrompt", { count: newerCount })
+                          : t("confirmRollbackPrompt")}
                       </span>
                       <div className="flex items-center gap-1.5">
                         <button

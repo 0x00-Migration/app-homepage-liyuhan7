@@ -390,11 +390,24 @@ async function handler(req, res) {
 
       try {
         const targetLabel = typeof parsed.label === "string" && parsed.label.trim() ? parsed.label.trim() : id;
-        const preRestoreCheckpoint = createCheckpoint({
-          label: `Auto backup before rollback (${targetLabel})`,
-          source: "pre-restore",
-        });
+        const currentList = listCheckpoints();
+        const targetIndex = currentList.findIndex((item) => item.id === id);
+        const newerCheckpoints = targetIndex > 0 ? currentList.slice(0, targetIndex) : [];
+
         applyFiles(validation.files);
+
+        const prunedIds = [];
+        for (const newer of newerCheckpoints) {
+          const newerPath = resolveCheckpointPath(newer.id);
+          if (!newerPath) continue;
+          try {
+            unlinkSync(/* turbopackIgnore: true */ newerPath);
+            prunedIds.push(newer.id);
+          } catch {
+            // ignore individual cleanup errors
+          }
+        }
+
         return res.status(200).json({
           ok: true,
           restoredFrom: {
@@ -403,7 +416,8 @@ async function handler(req, res) {
             createdAt: parsed.createdAt || parsed.exportedAt || "",
           },
           restoredFiles: Object.keys(validation.files),
-          preRestoreCheckpoint,
+          prunedCount: prunedIds.length,
+          prunedIds,
           checkpoints: listCheckpoints(),
           configDir: CONF_DIR,
           snapshotsDir: SNAPSHOTS_DIR,
