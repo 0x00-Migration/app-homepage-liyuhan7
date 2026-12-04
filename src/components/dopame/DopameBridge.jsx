@@ -1,15 +1,19 @@
+import { useTranslation } from "next-i18next/pages";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 
 import QuickManagePanel from "./QuickManagePanel";
 import {
+  SAFE_APP_PROTOCOLS,
   YAML_SNIPPETS,
   addBookmarkToYaml,
+  decodeDopameExecUri,
   removeBookmarkFromYaml,
   removeServiceFromYaml,
   updateSettingsInYaml,
   upsertServiceInYaml,
 } from "./configHelpers";
+import { useDopameI18n } from "./i18n";
 
 const CONFIG_FILES = [
   { name: "services.yaml", label: "services.yaml — Services & live widgets" },
@@ -55,12 +59,35 @@ function runtimeImport(specifier) {
   return new Function("s", "return import(s)")(specifier);
 }
 
-function isExternalHttpUrl(rawUrl) {
-  if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
+function classifyInterceptableTarget(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("dopame-app://")) {
+    const appId = trimmed.slice("dopame-app://".length).replace(/\/+$/, "").trim();
+    if (/^[A-Za-z0-9._-]+$/.test(appId)) {
+      return { kind: "dopame-app", appId, raw: `dopame-app://${appId}` };
+    }
+    return null;
+  }
+
+  if (lower.startsWith("dopame-exec://")) {
+    const decoded = decodeDopameExecUri(trimmed);
+    if (decoded) {
+      return { kind: "dopame-exec", command: decoded.command, args: decoded.args, raw: trimmed };
+    }
+    return null;
+  }
+
   try {
-    const parsed = new URL(rawUrl, window.location.href);
+    const parsed = new URL(trimmed, window.location.href);
+    if (SAFE_APP_PROTOCOLS.has(parsed.protocol)) {
+      return { kind: "app-protocol", protocol: parsed.protocol, raw: trimmed };
+    }
     if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin !== window.location.origin) {
-      return parsed.toString();
+      return { kind: "external-http", hostname: parsed.hostname, raw: parsed.toString() };
     }
   } catch {
     return null;
@@ -96,6 +123,8 @@ function downloadTextFile(filename, content) {
 
 export default function DopameBridge() {
   const { mutate } = useSWRConfig();
+  const { i18n } = useTranslation();
+  const { lang, t } = useDopameI18n();
 
   const [isOpen, setIsOpen] = useState(false);
   const [activeModalTab, setActiveModalTab] = useState("quick");
@@ -107,7 +136,10 @@ export default function DopameBridge() {
   const [envContent, setEnvContent] = useState("");
   const [assets, setAssets] = useState({ icons: [], images: [] });
   const [assetCategory, setAssetCategory] = useState("icons");
+  const [installedApps, setInstalledApps] = useState([]);
+  const [appsLoading, setAppsLoading] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState(false);
+  const [switchingLang, setSwitchingLang] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
@@ -115,6 +147,8 @@ export default function DopameBridge() {
   const [toast, setToast] = useState(null);
 
   const acdeOpenRef = useRef(null);
+  const acdeAppsRef = useRef(null);
+  const acdeLaunchRef = useRef(null);
   const toastTimerRef = useRef(null);
 
   const showToast = useCallback((nextToast, durationMs = 3200) => {
@@ -154,56 +188,159 @@ export default function DopameBridge() {
     [mutate],
   );
 
-  const openExternalUrl = useCallback(
-    async (rawUrl) => {
-      const externalUrl = isExternalHttpUrl(rawUrl);
-      if (!externalUrl) {
-        return { ok: false, error: "Invalid external URL" };
+  const fetchInstalledApps = useCallback(async () => {
+    setAppsLoading(true);
+    try {
+      let appsApi = acdeAppsRef.current;
+      if (!appsApi) {
+        try {
+          const mod = await runtimeImport("acde:apps");
+          appsApi = mod?.apps ?? mod?.default ?? mod;
+          if (appsApi && typeof appsApi.list === "function") {
+            acdeAppsRef.current = appsApi;
+          }
+        } catch {
+          appsApi = null;
+        }
+      }
+      if (!appsApi || typeof appsApi.list !== "function") {
+        setInstalledApps([]);
+        return { supported: false, apps: [] };
+      }
+      const list = await appsApi.list();
+      const normalized = Array.isArray(list)
+        ? list.map((app) => ({
+            id: app.id,
+            label: app.label || app.id,
+            icon: app.icon || null,
+          }))
+        : [];
+      setInstalledApps(normalized);
+      return { supported: true, apps: normalized };
+    } catch (err) {
+      setInstalledApps([]);
+      return { supported: false, apps: [], reason: err?.message || String(err) };
+    } finally {
+      setAppsLoading(false);
+    }
+  }, []);
+
+  const launchTarget = useCallback(
+    async (rawTarget) => {
+      const classified = classifyInterceptableTarget(rawTarget);
+      if (!classified) {
+        return { ok: false, error: "Unsupported or invalid target URI" };
       }
 
-      let hostname = externalUrl;
-      try {
-        hostname = new URL(externalUrl).hostname;
-      } catch {
-        // fallback to full URL
+      // 1. Installed Dopame OS app: dopame-app://<appId>
+      if (classified.kind === "dopame-app") {
+        const acdeOpenFn = acdeOpenRef.current;
+        if (typeof acdeOpenFn === "function") {
+          try {
+            await acdeOpenFn(classified.appId);
+            showToast({ kind: "success", text: t("toastLaunched", { target: classified.appId }), url: classified.raw });
+            return { ok: true, method: "acde:open", target: classified.raw, appId: classified.appId };
+          } catch (err) {
+            const reason = err?.message || String(err);
+            showToast(
+              { kind: "error", text: t("toastLaunchFailed", { target: classified.appId, reason }), url: classified.raw },
+              6000,
+            );
+            return { ok: false, error: reason, target: classified.raw };
+          }
+        }
+        const reason = "acde:open is unavailable in this environment";
+        showToast(
+          { kind: "error", text: t("toastLaunchFailed", { target: classified.appId, reason }), url: classified.raw },
+          6000,
+        );
+        return { ok: false, error: reason, target: classified.raw };
       }
 
+      // 2. Local desktop executable: dopame-exec://...
+      if (classified.kind === "dopame-exec") {
+        const argv = [classified.command, ...classified.args];
+        const acdeLaunch = acdeLaunchRef.current;
+        if (acdeLaunch && typeof acdeLaunch.start === "function") {
+          try {
+            await acdeLaunch.start(argv);
+            showToast({ kind: "success", text: t("toastLaunched", { target: classified.command }), url: classified.raw });
+            return { ok: true, method: "acde:launch", target: classified.raw, argv };
+          } catch {
+            // Fall through to local verified host launcher endpoint
+          }
+        }
+
+        try {
+          const res = await fetch("/api/dopame/launch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ target: classified.raw }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.ok) {
+            showToast({ kind: "success", text: t("toastLaunched", { target: classified.command }), url: classified.raw });
+            return { ok: true, method: "host-launch", target: classified.raw, command: data.command };
+          }
+          const reason = data?.error || `HTTP ${res.status}`;
+          showToast(
+            { kind: "error", text: t("toastLaunchFailed", { target: classified.command, reason }), url: classified.raw },
+            6000,
+          );
+          return { ok: false, error: reason, status: res.status, target: classified.raw };
+        } catch (err) {
+          const reason = err?.message || "Failed to launch local application";
+          showToast(
+            { kind: "error", text: t("toastLaunchFailed", { target: classified.command, reason }), url: classified.raw },
+            6000,
+          );
+          return { ok: false, error: reason, target: classified.raw };
+        }
+      }
+
+      // 3. External http/https or allowlisted desktop protocol URI (vscode://, obsidian://, etc.)
+      const targetLabel = classified.kind === "external-http" ? classified.hostname : classified.raw;
       let acdeErrorMessage = null;
       const acdeOpenFn = acdeOpenRef.current;
 
-      // 1. Primary path: Dopame OS native acde:open (desktop / session mode)
       if (typeof acdeOpenFn === "function") {
         try {
-          await acdeOpenFn({ kind: "open-link", url: externalUrl });
-          showToast({ kind: "success", text: `Opened ${hostname}`, url: externalUrl });
-          return { ok: true, method: "acde:open", url: externalUrl };
+          await acdeOpenFn({ kind: "open-link", url: classified.raw });
+          showToast({ kind: "success", text: t("toastOpened", { target: targetLabel }), url: classified.raw });
+          return { ok: true, method: "acde:open", url: classified.raw };
         } catch (err) {
           acdeErrorMessage = err?.message || String(err);
         }
       }
 
-      // 2. Fallback path: host default browser via local Next.js backend (for `acdev dev` standalone mode)
       try {
         const res = await fetch("/api/dopame/open", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: externalUrl }),
+          body: JSON.stringify({ url: classified.raw }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data?.ok) {
-          showToast({ kind: "success", text: `Opened ${hostname} in default browser`, url: externalUrl });
-          return { ok: true, method: "host-browser", url: externalUrl };
+          const msgKey = classified.kind === "external-http" ? "toastOpenedBrowser" : "toastOpened";
+          showToast({ kind: "success", text: t(msgKey, { target: targetLabel }), url: classified.raw });
+          return { ok: true, method: "host-browser", url: classified.raw };
         }
         const reason = data?.error || `HTTP ${res.status}`;
-        showToast({ kind: "error", text: `Could not open ${hostname}: ${reason}`, url: externalUrl }, 6000);
-        return { ok: false, error: reason, acdeError: acdeErrorMessage, url: externalUrl };
+        showToast(
+          { kind: "error", text: t("toastOpenFailed", { target: targetLabel, reason }), url: classified.raw },
+          6000,
+        );
+        return { ok: false, error: reason, status: res.status, acdeError: acdeErrorMessage, url: classified.raw };
       } catch (err) {
-        const reason = err?.message || acdeErrorMessage || "Unable to open external link";
-        showToast({ kind: "error", text: `Could not open ${hostname}: ${reason}`, url: externalUrl }, 6000);
-        return { ok: false, error: reason, acdeError: acdeErrorMessage, url: externalUrl };
+        const reason = err?.message || acdeErrorMessage || "Unable to open target";
+        showToast(
+          { kind: "error", text: t("toastOpenFailed", { target: targetLabel, reason }), url: classified.raw },
+          6000,
+        );
+        return { ok: false, error: reason, acdeError: acdeErrorMessage, url: classified.raw };
       }
     },
-    [showToast],
+    [showToast, t],
   );
 
   const loadAssets = useCallback(async () => {
@@ -219,9 +356,9 @@ export default function DopameBridge() {
         images: Array.isArray(data.images) ? data.images : [],
       });
     } catch (err) {
-      setErrorMessage(err?.message || "Failed to load custom assets.");
+      setErrorMessage(err?.message || t("errLoadAssets"));
     }
-  }, []);
+  }, [t]);
 
   const loadConfigFiles = useCallback(
     async (fileToSelect) => {
@@ -242,19 +379,20 @@ export default function DopameBridge() {
         setEditorContent(nextFiles[activeFile] ?? "");
         setEnvContent(nextFiles[".env"] ?? "");
       } catch (err) {
-        setErrorMessage(err?.message || "Failed to load configuration files.");
+        setErrorMessage(err?.message || t("errLoadConfig"));
       } finally {
         setLoading(false);
       }
     },
-    [selectedFile],
+    [selectedFile, t],
   );
 
   const handleOpenEditor = useCallback(() => {
     setIsOpen(true);
     loadConfigFiles(selectedFile);
     loadAssets();
-  }, [loadAssets, loadConfigFiles, selectedFile]);
+    fetchInstalledApps();
+  }, [fetchInstalledApps, loadAssets, loadConfigFiles, selectedFile]);
 
   const handleCloseEditor = useCallback(() => {
     setIsOpen(false);
@@ -291,8 +429,8 @@ export default function DopameBridge() {
         setFiles((prev) => ({ ...prev, [file]: content }));
         if (file === selectedFile) setEditorContent(content);
         if (file === ".env") setEnvContent(content);
-        setStatusMessage(successNote || `Saved ${file}.`);
-        await refreshDashboardCaches();
+        setStatusMessage(successNote || t("statusSavedReload", { file }));
+        await refreshDashboardCaches(false);
         if (shouldReload) {
           setTimeout(() => {
             window.location.reload();
@@ -300,20 +438,46 @@ export default function DopameBridge() {
         }
         return true;
       } catch (err) {
-        setErrorMessage(err?.message || `Failed to save ${file}.`);
+        setErrorMessage(err?.message || t("errSaveFile", { file }));
         return false;
       } finally {
         setSaving(false);
       }
     },
-    [refreshDashboardCaches, selectedFile],
+    [refreshDashboardCaches, selectedFile, t],
   );
+
+  const handleToggleLanguage = useCallback(async () => {
+    if (switchingLang) return;
+    const nextLang = lang === "zh-Hans" ? "en" : "zh-Hans";
+    setSwitchingLang(true);
+    showToast({ kind: "success", text: t("toastSwitchingLang") }, 2500);
+    try {
+      const res = await fetch("/api/dopame/config");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      const updated = updateSettingsInYaml(data?.files?.["settings.yaml"] || "", { language: nextLang });
+      if (updated.error) throw new Error(updated.error);
+      const saveRes = await fetch("/api/dopame/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file: "settings.yaml", content: updated.yaml }),
+      });
+      if (!saveRes.ok) throw new Error(`HTTP ${saveRes.status}`);
+      await refreshDashboardCaches(false);
+      await i18n?.changeLanguage?.(nextLang).catch(() => null);
+      window.location.reload();
+    } catch (err) {
+      showToast({ kind: "error", text: err?.message || "Failed to switch language" }, 4000);
+      setSwitchingLang(false);
+    }
+  }, [i18n, lang, refreshDashboardCaches, showToast, switchingLang, t]);
 
   const handleSaveConfig = useCallback(async () => {
     const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
     const targetContent = activeModalTab === "env" ? envContent : editorContent;
-    await persistFile(targetFile, targetContent, `Saved ${targetFile}. Reloading dashboard...`, true);
-  }, [activeModalTab, editorContent, envContent, persistFile, selectedFile]);
+    await persistFile(targetFile, targetContent, t("statusSavedReload", { file: targetFile }), true);
+  }, [activeModalTab, editorContent, envContent, persistFile, selectedFile, t]);
 
   const handleResetFile = useCallback(async () => {
     const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
@@ -337,17 +501,17 @@ export default function DopameBridge() {
       } else {
         setEditorContent(nextContent);
       }
-      setStatusMessage(`Restored default ${targetFile}. Reloading dashboard...`);
-      await refreshDashboardCaches();
+      setStatusMessage(t("statusResetReload", { file: targetFile }));
+      await refreshDashboardCaches(false);
       setTimeout(() => {
         window.location.reload();
       }, 200);
     } catch (err) {
-      setErrorMessage(err?.message || `Failed to reset ${targetFile}.`);
+      setErrorMessage(err?.message || t("errResetFile", { file: targetFile }));
     } finally {
       setSaving(false);
     }
-  }, [activeModalTab, refreshDashboardCaches, selectedFile]);
+  }, [activeModalTab, refreshDashboardCaches, selectedFile, t]);
 
   const handleImportFile = useCallback(
     async (event) => {
@@ -363,20 +527,20 @@ export default function DopameBridge() {
         } else {
           setEditorContent(text);
         }
-        setStatusMessage(`Imported "${file.name}" into editor. Click Save to apply.`);
+        setStatusMessage(t("statusImported", { name: file.name }));
       } catch (err) {
-        setErrorMessage(err?.message || "Failed to read imported file.");
+        setErrorMessage(err?.message || t("errReadImport"));
       }
     },
-    [activeModalTab],
+    [activeModalTab, t],
   );
 
   const handleExportFile = useCallback(() => {
     const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
     const targetContent = activeModalTab === "env" ? envContent : editorContent;
     downloadTextFile(targetFile, targetContent);
-    setStatusMessage(`Exported ${targetFile}.`);
-  }, [activeModalTab, editorContent, envContent, selectedFile]);
+    setStatusMessage(t("statusExported", { file: targetFile }));
+  }, [activeModalTab, editorContent, envContent, selectedFile, t]);
 
   const handleUploadAsset = useCallback(
     async (event) => {
@@ -386,7 +550,7 @@ export default function DopameBridge() {
 
       const safeName = sanitizeAssetFilename(file.name);
       if (!safeName) {
-        setErrorMessage("Invalid filename.");
+        setErrorMessage(t("errInvalidFilename"));
         return;
       }
 
@@ -414,15 +578,15 @@ export default function DopameBridge() {
         if (!response.ok) {
           throw new Error(data?.error || `HTTP ${response.status}`);
         }
-        setStatusMessage(`Uploaded ${data.asset.url}`);
+        setStatusMessage(t("statusUploaded", { url: data.asset.url }));
         await loadAssets();
       } catch (err) {
-        setErrorMessage(err?.message || "Failed to upload asset.");
+        setErrorMessage(err?.message || t("errUploadAsset"));
       } finally {
         setUploadingAsset(false);
       }
     },
-    [assetCategory, loadAssets],
+    [assetCategory, loadAssets, t],
   );
 
   const handleDeleteAsset = useCallback(
@@ -439,13 +603,13 @@ export default function DopameBridge() {
         if (!response.ok) {
           throw new Error(data?.error || `HTTP ${response.status}`);
         }
-        setStatusMessage(`Deleted ${category}/${name}`);
+        setStatusMessage(t("statusDeletedAsset", { category, name }));
         await loadAssets();
       } catch (err) {
-        setErrorMessage(err?.message || "Failed to delete asset.");
+        setErrorMessage(err?.message || t("errDeleteAsset"));
       }
     },
-    [loadAssets],
+    [loadAssets, t],
   );
 
   const handleSetWallpaper = useCallback(
@@ -455,9 +619,9 @@ export default function DopameBridge() {
         setErrorMessage(res.error);
         return;
       }
-      await persistFile("settings.yaml", res.yaml, `Applied wallpaper ${assetUrl}. Reloading dashboard...`, true);
+      await persistFile("settings.yaml", res.yaml, t("statusWallpaperApplied", { url: assetUrl }), true);
     },
-    [files, persistFile],
+    [files, persistFile, t],
   );
 
   useEffect(() => {
@@ -472,7 +636,7 @@ export default function DopameBridge() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleCloseEditor, isOpen]);
 
-  // Register external link bridge (acde:open + standalone host-browser fallback)
+  // Register external link & app launcher bridge (acde:open, acde:apps, optional acde:launch + fallbacks)
   useEffect(() => {
     let active = true;
 
@@ -484,12 +648,32 @@ export default function DopameBridge() {
           acdeOpenRef.current = openFn;
         }
       } catch {
-        // Running outside acde runtime; openExternalUrl will use backend fallback
+        // Running outside acde runtime
+      }
+
+      try {
+        const mod = await runtimeImport("acde:apps");
+        const appsApi = mod?.apps ?? mod?.default ?? mod;
+        if (active && appsApi && typeof appsApi.list === "function") {
+          acdeAppsRef.current = appsApi;
+        }
+      } catch {
+        // acde:apps unavailable
+      }
+
+      try {
+        const mod = await runtimeImport("acde:launch");
+        const launchApi = mod?.launch ?? mod?.default ?? mod;
+        if (active && launchApi && typeof launchApi.start === "function") {
+          acdeLaunchRef.current = launchApi;
+        }
+      } catch {
+        // Optional acde:launch unavailable; falls back to verified /api/dopame/launch
       }
     })();
 
     const origWindowOpen = typeof window.open === "function" ? window.open.bind(window) : null;
-    window.__dopameOpenExternal = openExternalUrl;
+    window.__dopameOpenExternal = launchTarget;
 
     const handleClick = (event) => {
       if (event.defaultPrevented || event.button !== 0) return;
@@ -498,20 +682,22 @@ export default function DopameBridge() {
       const anchor = event.target?.closest?.("a[href]");
       if (!anchor) return;
 
-      const externalUrl = isExternalHttpUrl(anchor.href);
-      if (!externalUrl) return;
+      const rawHref = anchor.getAttribute("href") || anchor.href;
+      const classified = classifyInterceptableTarget(rawHref) || classifyInterceptableTarget(anchor.href);
+      if (!classified) return;
 
       event.preventDefault();
-      openExternalUrl(externalUrl);
+      launchTarget(classified.raw);
     };
 
     document.addEventListener("click", handleClick);
 
     if (origWindowOpen) {
       window.open = (url, target, features) => {
-        const externalUrl = isExternalHttpUrl(typeof url === "string" ? url : url?.toString?.());
-        if (externalUrl) {
-          openExternalUrl(externalUrl);
+        const raw = typeof url === "string" ? url : url?.toString?.();
+        const classified = classifyInterceptableTarget(raw);
+        if (classified) {
+          launchTarget(classified.raw);
           return null;
         }
         return origWindowOpen(url, target, features);
@@ -524,16 +710,16 @@ export default function DopameBridge() {
       if (origWindowOpen) {
         window.open = origWindowOpen;
       }
-      if (window.__dopameOpenExternal === openExternalUrl) {
+      if (window.__dopameOpenExternal === launchTarget) {
         delete window.__dopameOpenExternal;
       }
       if (toastTimerRef.current) {
         clearTimeout(toastTimerRef.current);
       }
     };
-  }, [openExternalUrl]);
+  }, [launchTarget]);
 
-  // Register acde:actions handlers (dynamic import only, never top-level)
+  // Register all 11 acde:actions handlers (dynamic import only, never top-level)
   useEffect(() => {
     let active = true;
     const unsubscribers = [];
@@ -557,7 +743,7 @@ export default function DopameBridge() {
       if (!saveRes.ok) {
         throw new Error(saveData?.error || `Failed to persist ${file} (HTTP ${saveRes.status})`);
       }
-      await refreshDashboardCaches();
+      await refreshDashboardCaches(false);
       return saveData;
     };
 
@@ -799,6 +985,9 @@ export default function DopameBridge() {
             return { error: { code: "invalid_args", message: result.error } };
           }
           const saveData = await writeConfigFile("settings.yaml", result.yaml);
+          if (result.applied?.language) {
+            await i18n?.changeLanguage?.(result.applied.language).catch(() => null);
+          }
           return {
             ok: true,
             output: {
@@ -806,6 +995,35 @@ export default function DopameBridge() {
               configDir: saveData?.configDir || configData?.configDir || null,
               persisted: true,
             },
+          };
+        });
+
+        register("list_installed_apps", async () => {
+          const res = await fetchInstalledApps();
+          return {
+            ok: true,
+            output: res,
+          };
+        });
+
+        register("launch_app", async (args) => {
+          const rawTarget = typeof args?.target === "string" ? args.target.trim() : "";
+          if (!rawTarget) {
+            return { error: { code: "invalid_args", message: "target must be a non-empty string" } };
+          }
+          const normalizedTarget = /^[A-Za-z0-9._-]+$/.test(rawTarget) ? `dopame-app://${rawTarget}` : rawTarget;
+          const result = await launchTarget(normalizedTarget);
+          if (!result.ok) {
+            return {
+              error: {
+                code: result.status === 403 ? "forbidden" : result.status === 400 ? "invalid_args" : "launch_failed",
+                message: result.error || "Failed to launch target",
+              },
+            };
+          }
+          return {
+            ok: true,
+            output: result,
           };
         });
       } catch {
@@ -823,7 +1041,7 @@ export default function DopameBridge() {
         }
       }
     };
-  }, [refreshDashboardCaches]);
+  }, [fetchInstalledApps, i18n, launchTarget, refreshDashboardCaches]);
 
   const currentSnippets = YAML_SNIPPETS[selectedFile] || [];
 
@@ -833,7 +1051,7 @@ export default function DopameBridge() {
         <div className="container mx-auto px-8 flex items-center justify-center gap-2">
           <button
             type="button"
-            aria-label="Edit Config"
+            aria-label={t("editConfig")}
             onClick={handleOpenEditor}
             className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md border border-theme-400/30 bg-white/75 text-theme-900 hover:bg-white/95 dark:bg-white/10 dark:text-white/90 dark:border-white/15 dark:hover:bg-white/20 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400/60"
           >
@@ -841,11 +1059,11 @@ export default function DopameBridge() {
               <path d="M12 20h9" strokeLinecap="round" strokeLinejoin="round" />
               <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span>Edit Config</span>
+            <span>{t("editConfig")}</span>
           </button>
           <button
             type="button"
-            aria-label="Quick Launch"
+            aria-label={t("quickLaunch")}
             onClick={(event) => {
               event.stopPropagation();
               window.dispatchEvent(new CustomEvent("dopame:quicklaunch"));
@@ -856,10 +1074,23 @@ export default function DopameBridge() {
               <circle cx="11" cy="11" r="7" />
               <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
             </svg>
-            <span>Quick Launch</span>
+            <span>{t("quickLaunch")}</span>
             <kbd className="ml-0.5 rounded px-1 py-0.2 bg-black/10 dark:bg-white/10 text-[10px] font-mono opacity-75">
               Ctrl+K
             </kbd>
+          </button>
+          <button
+            type="button"
+            aria-label={t("switchLanguageLabel")}
+            onClick={handleToggleLanguage}
+            disabled={switchingLang}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md border border-theme-400/30 bg-white/75 text-theme-900 hover:bg-white/95 dark:bg-white/10 dark:text-white/90 dark:border-white/15 dark:hover:bg-white/20 transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+          >
+            <svg className="w-3.5 h-3.5 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+            </svg>
+            <span>{t("languageButtonText")}</span>
           </button>
         </div>
       </div>
@@ -879,11 +1110,11 @@ export default function DopameBridge() {
               type="button"
               onClick={() => {
                 navigator.clipboard?.writeText?.(toast.url).catch(() => null);
-                showToast({ kind: "success", text: "Copied URL to clipboard" }, 2000);
+                showToast({ kind: "success", text: t("toastCopiedUrl") }, 2000);
               }}
               className="rounded-full px-2 py-0.5 bg-white/15 hover:bg-white/25 text-white cursor-pointer"
             >
-              Copy URL
+              {t("copyUrl")}
             </button>
           )}
         </div>
@@ -893,14 +1124,14 @@ export default function DopameBridge() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Edit Homepage Configuration"
+          aria-label={t("modalTitle")}
           data-dopame-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
         >
           <div className="w-full max-w-3xl rounded-xl shadow-2xl border border-white/15 bg-white/95 dark:bg-slate-900/95 text-theme-900 dark:text-theme-100 flex flex-col max-h-[90vh]">
             <div className="flex items-center justify-between px-4 py-3 border-b border-theme-200 dark:border-white/10">
               <div>
-                <h2 className="text-sm font-semibold">Edit Homepage Configuration</h2>
+                <h2 className="text-sm font-semibold">{t("modalTitle")}</h2>
                 {(activeModalTab === "assets" ? assetsDir : configDir) && (
                   <p className="text-xs text-theme-500 dark:text-theme-400 font-mono truncate max-w-xl">
                     {activeModalTab === "assets" ? assetsDir : configDir}
@@ -909,11 +1140,11 @@ export default function DopameBridge() {
               </div>
               <button
                 type="button"
-                aria-label="Close Config Editor"
+                aria-label={t("close")}
                 onClick={handleCloseEditor}
                 className="rounded-md px-2.5 py-1 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
-                Close
+                {t("close")}
               </button>
             </div>
 
@@ -923,10 +1154,10 @@ export default function DopameBridge() {
               className="flex flex-wrap items-center gap-1 px-4 pt-3 border-b border-theme-200 dark:border-white/10"
             >
               {[
-                { id: "quick", label: "Quick Manage" },
-                { id: "configs", label: "Config Files (9)" },
-                { id: "env", label: "Variables (.env)" },
-                { id: "assets", label: "Assets (Icons & Wallpapers)" },
+                { id: "quick", label: t("tabQuickManage") },
+                { id: "configs", label: t("tabConfigFiles") },
+                { id: "env", label: t("tabVariables") },
+                { id: "assets", label: t("tabAssets") },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -954,6 +1185,10 @@ export default function DopameBridge() {
                 <QuickManagePanel
                   files={files}
                   assets={assets}
+                  installedApps={installedApps}
+                  appsLoading={appsLoading}
+                  onRefreshApps={fetchInstalledApps}
+                  onLaunchTarget={launchTarget}
                   busy={loading || saving}
                   onError={(msg) => {
                     setStatusMessage("");
@@ -963,7 +1198,9 @@ export default function DopameBridge() {
                     persistFile(
                       file,
                       content,
-                      `${note}.${file === "settings.yaml" ? " Reloading dashboard..." : " Dashboard updated."}`,
+                      file === "settings.yaml"
+                        ? t("statusSavedReloadNote", { note })
+                        : t("statusSavedUpdated", { note }),
                       file === "settings.yaml",
                     )
                   }
@@ -975,11 +1212,11 @@ export default function DopameBridge() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <label htmlFor="dopame-config-file" className="text-xs font-medium shrink-0">
-                        Configuration File
+                        {t("configFile")}
                       </label>
                       <select
                         id="dopame-config-file"
-                        aria-label="Configuration File"
+                        aria-label={t("configFile")}
                         value={selectedFile}
                         onChange={handleSelectFile}
                         disabled={loading || saving}
@@ -996,19 +1233,19 @@ export default function DopameBridge() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       {currentSnippets.length > 0 && (
                         <select
-                          aria-label="Insert Preset Snippet"
+                          aria-label={t("insertPreset")}
                           value=""
                           onChange={(e) => {
                             const idx = Number(e.target.value);
                             if (Number.isInteger(idx) && currentSnippets[idx]) {
                               setEditorContent((prev) => `${prev.trimEnd()}\n${currentSnippets[idx].snippet.trimStart()}`);
-                              setStatusMessage(`Inserted "${currentSnippets[idx].label}" snippet.`);
+                              setStatusMessage(t("statusInsertedSnippet", { label: currentSnippets[idx].label }));
                             }
                           }}
                           disabled={loading || saving}
                           className="rounded-md border border-sky-400/40 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 cursor-pointer"
                         >
-                          <option value="">+ Insert Preset...</option>
+                          <option value="">{t("insertPreset")}</option>
                           {currentSnippets.map((item, index) => (
                             <option key={item.label} value={index}>
                               {item.label}
@@ -1017,7 +1254,7 @@ export default function DopameBridge() {
                         </select>
                       )}
                       <label className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer">
-                        Import
+                        {t("importBtn")}
                         <input
                           type="file"
                           accept=".yaml,.yml,.css,.js,.txt"
@@ -1031,7 +1268,7 @@ export default function DopameBridge() {
                         disabled={loading || saving}
                         className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
                       >
-                        Export
+                        {t("exportBtn")}
                       </button>
                       <button
                         type="button"
@@ -1039,18 +1276,18 @@ export default function DopameBridge() {
                         disabled={loading || saving}
                         className="rounded-md px-2 py-1 text-[11px] font-medium border border-amber-400/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 cursor-pointer"
                       >
-                        Reset Default
+                        {t("resetDefault")}
                       </button>
                     </div>
                   </div>
 
                   <div className="flex flex-col gap-1">
                     <label htmlFor="dopame-config-content" className="text-xs font-medium">
-                      {selectedFile.endsWith(".yaml") ? "YAML Content" : `File Content (${selectedFile})`}
+                      {selectedFile.endsWith(".yaml") ? t("yamlContent") : t("fileContent", { file: selectedFile })}
                     </label>
                     <textarea
                       id="dopame-config-content"
-                      aria-label="YAML Content"
+                      aria-label={t("yamlContent")}
                       value={editorContent}
                       onChange={(e) => setEditorContent(e.target.value)}
                       rows={15}
@@ -1065,11 +1302,7 @@ export default function DopameBridge() {
               {activeModalTab === "env" && (
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs text-theme-600 dark:text-theme-400">
-                      Define <code className="font-mono">HOMEPAGE_VAR_*</code> variables or{" "}
-                      <code className="font-mono">HTTPS_PROXY</code> here. Stored in{" "}
-                      <code className="font-mono">ACDE_APP_DATA/config/.env</code>.
-                    </p>
+                    <p className="text-xs text-theme-600 dark:text-theme-400">{t("envHint")}</p>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -1077,7 +1310,7 @@ export default function DopameBridge() {
                         disabled={loading || saving}
                         className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
                       >
-                        Export
+                        {t("exportBtn")}
                       </button>
                       <button
                         type="button"
@@ -1085,16 +1318,16 @@ export default function DopameBridge() {
                         disabled={loading || saving}
                         className="rounded-md px-2 py-1 text-[11px] font-medium border border-amber-400/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 cursor-pointer"
                       >
-                        Reset Default
+                        {t("resetDefault")}
                       </button>
                     </div>
                   </div>
                   <label htmlFor="dopame-env-content" className="text-xs font-medium">
-                    Environment Variables (.env)
+                    {t("envLabel")}
                   </label>
                   <textarea
                     id="dopame-env-content"
-                    aria-label="Environment Variables"
+                    aria-label={t("envLabel")}
                     value={envContent}
                     onChange={(e) => setEnvContent(e.target.value)}
                     rows={14}
@@ -1110,11 +1343,11 @@ export default function DopameBridge() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <label htmlFor="dopame-asset-category" className="text-xs font-medium">
-                        Category
+                        {t("assetCategory")}
                       </label>
                       <select
                         id="dopame-asset-category"
-                        aria-label="Asset Category"
+                        aria-label={t("assetCategory")}
                         value={assetCategory}
                         onChange={(e) => setAssetCategory(e.target.value)}
                         disabled={uploadingAsset}
@@ -1128,7 +1361,7 @@ export default function DopameBridge() {
                       </select>
                     </div>
                     <label className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 cursor-pointer">
-                      <span>{uploadingAsset ? "Uploading..." : "Upload File"}</span>
+                      <span>{uploadingAsset ? t("uploading") : t("uploadFile")}</span>
                       <input
                         type="file"
                         accept=".png,.jpg,.jpeg,.webp,.gif,.svg,.ico"
@@ -1139,17 +1372,12 @@ export default function DopameBridge() {
                     </label>
                   </div>
 
-                  <p className="text-xs text-theme-600 dark:text-theme-400">
-                    Use uploaded URLs directly in <code className="font-mono">services.yaml</code> (
-                    <code className="font-mono">icon: /api/dopame/assets/icons/...</code>) or{" "}
-                    <code className="font-mono">settings.yaml</code> (
-                    <code className="font-mono">background.image: /api/dopame/assets/images/...</code>).
-                  </p>
+                  <p className="text-xs text-theme-600 dark:text-theme-400">{t("assetsHint")}</p>
 
                   <div className="flex flex-col gap-2 max-h-72 overflow-y-auto">
                     {(assets[assetCategory] || []).length === 0 ? (
                       <div className="rounded-md border border-dashed border-theme-300 dark:border-white/15 p-6 text-center text-xs text-theme-500 dark:text-theme-400">
-                        No custom {assetCategory} uploaded yet.
+                        {t("noAssetsYet", { category: assetCategory })}
                       </div>
                     ) : (
                       (assets[assetCategory] || []).map((asset) => (
@@ -1177,25 +1405,25 @@ export default function DopameBridge() {
                                 onClick={() => handleSetWallpaper(asset.url)}
                                 className="rounded px-2 py-1 text-[11px] font-medium border border-sky-400/40 text-sky-600 dark:text-sky-300 hover:bg-sky-500/15 cursor-pointer"
                               >
-                                Set Wallpaper
+                                {t("setWallpaper")}
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => {
                                 navigator.clipboard?.writeText?.(asset.url).catch(() => null);
-                                setStatusMessage(`Copied ${asset.url}`);
+                                setStatusMessage(t("statusCopied", { url: asset.url }));
                               }}
                               className="rounded px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
                             >
-                              Copy URL
+                              {t("copyUrl")}
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteAsset(asset.category, asset.name)}
                               className="rounded px-2 py-1 text-[11px] font-medium border border-rose-400/40 text-rose-600 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
                             >
-                              Delete
+                              {t("deleteBtn")}
                             </button>
                           </div>
                         </div>
@@ -1231,7 +1459,7 @@ export default function DopameBridge() {
                 disabled={loading || saving || uploadingAsset}
                 className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
-                Reload
+                {t("reload")}
               </button>
               <button
                 type="button"
@@ -1239,7 +1467,7 @@ export default function DopameBridge() {
                 disabled={saving || uploadingAsset}
                 className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
               >
-                {activeModalTab === "quick" ? "Done" : "Cancel"}
+                {activeModalTab === "quick" ? t("done") : t("cancel")}
               </button>
               {(activeModalTab === "configs" || activeModalTab === "env") && (
                 <button
@@ -1248,7 +1476,7 @@ export default function DopameBridge() {
                   disabled={loading || saving}
                   className="rounded-md px-3.5 py-1.5 text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
                 >
-                  {saving ? "Saving..." : activeModalTab === "env" ? "Save Variables" : "Save Config"}
+                  {saving ? t("saving") : activeModalTab === "env" ? t("saveVariables") : t("saveConfig")}
                 </button>
               )}
             </div>

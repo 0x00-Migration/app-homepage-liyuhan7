@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs><linearGradient id="ha-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#0284C7"/></linearGradient></defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#ha-bg)"/>
+  <path d="M16 31L32 17L48 31V47H16V31Z" stroke="#FFFFFF" stroke-width="3.4" stroke-linejoin="round"/>
+  <path d="M32 47V32M32 37L25 32M32 35L39 30" stroke="#E0F2FE" stroke-width="3" stroke-linecap="round"/>
+</svg>

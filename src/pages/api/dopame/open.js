@@ -2,22 +2,45 @@ import { spawn } from "child_process";
 
 import { withAllowedHost } from "utils/auth";
 
-function parseSafeHttpUrl(rawUrl) {
-  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+const ALLOWED_PROTOCOLS = new Set([
+  "http:",
+  "https:",
+  "vscode:",
+  "cursor:",
+  "obsidian:",
+  "notion:",
+  "steam:",
+  "weixin:",
+  "wechat:",
+  "feishu:",
+  "lark:",
+  "dingtalk:",
+  "slack:",
+  "discord:",
+  "tg:",
+  "mailto:",
+]);
+
+function parseSafeOpenUrl(rawUrl) {
+  if (typeof rawUrl !== "string") {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) {
     return null;
   }
   try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    const parsed = new URL(trimmed);
+    if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) {
       return null;
     }
-    return parsed.toString();
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : trimmed;
   } catch {
     return null;
   }
 }
 
-function openWithHostBrowser(url) {
+function openWithHostHandler(url) {
   return new Promise((resolve, reject) => {
     let command;
     let args;
@@ -63,16 +86,16 @@ async function handler(req, res) {
     return res.status(405).json({ ok: false, error: "Method Not Allowed" });
   }
 
-  const safeUrl = parseSafeHttpUrl(req.body?.url);
+  const safeUrl = parseSafeOpenUrl(req.body?.url);
   if (!safeUrl) {
     return res.status(400).json({
       ok: false,
-      error: "url must be a valid http:// or https:// URL",
+      error: "url must use http://, https://, or an allowlisted desktop application protocol",
     });
   }
 
   try {
-    const { command } = await openWithHostBrowser(safeUrl);
+    const { command } = await openWithHostHandler(safeUrl);
     return res.status(200).json({
       ok: true,
       url: safeUrl,
@@ -82,7 +105,7 @@ async function handler(req, res) {
   } catch (error) {
     return res.status(500).json({
       ok: false,
-      error: error?.message || "Failed to launch host default browser",
+      error: error?.message || "Failed to open target with host handler",
     });
   }
 }

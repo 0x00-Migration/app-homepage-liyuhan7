@@ -1,3 +1,29 @@
+diff --git a/public/icons/adguard.svg b/public/icons/adguard.svg
+new file mode 100644
+index 0000000..f00b048
+--- /dev/null
++++ b/public/icons/adguard.svg
+@@ -0,0 +1,6 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="ag-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#34D399"/><stop offset="100%" stop-color="#047857"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#ag-bg)"/>
++  <path d="M32 14L47 20V33C47 41.5 40.5 47.5 32 50C23.5 47.5 17 41.5 17 33V20L32 14Z" stroke="#FFFFFF" stroke-width="3.4" stroke-linejoin="round"/>
++  <path d="M25 32L30 37L40 26" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
++</svg>
+diff --git a/public/icons/app-launcher.svg b/public/icons/app-launcher.svg
+new file mode 100644
+index 0000000..6249c3c
+--- /dev/null
++++ b/public/icons/app-launcher.svg
+@@ -0,0 +1,8 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="al-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#818CF8"/><stop offset="100%" stop-color="#4338CA"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#al-bg)"/>
++  <rect x="16" y="16" width="13" height="13" rx="3.5" fill="#FFFFFF"/>
++  <rect x="35" y="16" width="13" height="13" rx="3.5" fill="#E0E7FF"/>
++  <rect x="16" y="35" width="13" height="13" rx="3.5" fill="#E0E7FF"/>
++  <rect x="35" y="35" width="13" height="13" rx="3.5" fill="#FFFFFF"/>
++</svg>
 diff --git a/public/icons/bing.svg b/public/icons/bing.svg
 new file mode 100644
 index 0000000..6aa9b37
@@ -54,6 +80,22 @@ index 0000000..a77e2cf
 +  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#cf-bg)"/>
 +  <path d="M21 43H44.5C48.09 43 51 40.09 51 36.5C51 33.24 48.59 30.55 45.45 30.08C44.52 24.92 40.01 21 34.58 21C29.48 21 25.19 24.46 23.95 29.16C23.48 29.06 23 29 22.5 29C18.36 29 15 32.36 15 36.5C15 40.09 17.69 43 21 43Z" fill="#FFFFFF"/>
 +</svg>
+diff --git a/public/icons/docker.svg b/public/icons/docker.svg
+new file mode 100644
+index 0000000..0152309
+--- /dev/null
++++ b/public/icons/docker.svg
+@@ -0,0 +1,10 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="dk-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#0284C7"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#dk-bg)"/>
++  <rect x="18" y="27" width="6" height="6" rx="1.2" fill="#FFFFFF"/>
++  <rect x="26" y="27" width="6" height="6" rx="1.2" fill="#FFFFFF"/>
++  <rect x="34" y="27" width="6" height="6" rx="1.2" fill="#FFFFFF"/>
++  <rect x="26" y="19" width="6" height="6" rx="1.2" fill="#E0F2FE"/>
++  <rect x="34" y="19" width="6" height="6" rx="1.2" fill="#E0F2FE"/>
++  <path d="M14 35H46C48 35 50 33.5 51 31.5C52 33 52 36 50 38C47 43 40 46 31 46C20 46 14 41.5 14 35Z" fill="#FFFFFF"/>
++</svg>
 diff --git a/public/icons/dopame-community.svg b/public/icons/dopame-community.svg
 new file mode 100644
 index 0000000..6db4cfb
@@ -94,6 +136,19 @@ index 0000000..248dd03
 +  <rect x="36" y="23" width="6.5" height="2.6" rx="1.3" fill="#0F766E"/>
 +  <rect x="36" y="29" width="6.5" height="2.6" rx="1.3" fill="#0F766E"/>
 +</svg>
+diff --git a/public/icons/gitea.svg b/public/icons/gitea.svg
+new file mode 100644
+index 0000000..5730f09
+--- /dev/null
++++ b/public/icons/gitea.svg
+@@ -0,0 +1,7 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="gt-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4ADE80"/><stop offset="100%" stop-color="#15803D"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#gt-bg)"/>
++  <path d="M20 22H40V36C40 42 35.5 46 30 46C24.5 46 20 42 20 36V22Z" fill="#FFFFFF"/>
++  <path d="M40 25H44C46.5 25 48 27 48 29.5C48 32 46.5 34 44 34H40" stroke="#DCFCE7" stroke-width="3.2" stroke-linecap="round"/>
++  <circle cx="30" cy="34" r="3" fill="#15803D"/>
++</svg>
 diff --git a/public/icons/gitee.svg b/public/icons/gitee.svg
 new file mode 100644
 index 0000000..c8b4dcb
@@ -126,6 +181,30 @@ index 0000000..fa53b80
 +  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#gh-bg)"/>
 +  <path d="M32 16C23.16 16 16 23.16 16 32C16 39.08 20.58 45.06 26.94 47.18C27.74 47.32 28.04 46.84 28.04 46.42C28.04 46.04 28.02 44.78 28.02 43.44C24 44.18 22.96 42.46 22.64 41.56C22.46 41.1 21.68 39.68 21 39.3C20.44 39 19.64 38.26 20.98 38.24C22.24 38.22 23.14 39.4 23.44 39.88C24.88 42.3 27.18 41.62 28.12 41.2C28.26 40.16 28.68 39.46 29.14 39.06C25.58 38.66 21.86 37.28 21.86 31.16C21.86 29.42 22.48 27.98 23.5 26.86C23.34 26.46 22.78 24.82 23.66 22.62C23.66 22.62 25 22.2 28.06 24.26C29.34 23.9 30.7 23.72 32.06 23.72C33.42 23.72 34.78 23.9 36.06 24.26C39.12 22.18 40.46 22.62 40.46 22.62C41.34 24.82 40.78 26.46 40.62 26.86C41.64 27.98 42.26 29.4 42.26 31.16C42.26 37.3 38.52 38.66 34.96 39.06C35.54 39.56 36.04 40.52 36.04 42.02C36.04 44.16 36.02 45.88 36.02 46.42C36.02 46.84 36.32 47.34 37.12 47.18C43.44 45.06 48 39.06 48 32C48 23.16 40.84 16 32 16Z" fill="#F8FAFC"/>
 +</svg>
+diff --git a/public/icons/grafana.svg b/public/icons/grafana.svg
+new file mode 100644
+index 0000000..fbd2565
+--- /dev/null
++++ b/public/icons/grafana.svg
+@@ -0,0 +1,6 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="gf-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#F59E0B"/><stop offset="100%" stop-color="#B45309"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#gf-bg)"/>
++  <circle cx="32" cy="32" r="14" stroke="#FFFFFF" stroke-width="3.6" stroke-dasharray="18 7"/>
++  <circle cx="32" cy="32" r="6" fill="#FEF3C7"/>
++</svg>
+diff --git a/public/icons/homeassistant.svg b/public/icons/homeassistant.svg
+new file mode 100644
+index 0000000..8a5c7d6
+--- /dev/null
++++ b/public/icons/homeassistant.svg
+@@ -0,0 +1,6 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="ha-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#0284C7"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#ha-bg)"/>
++  <path d="M16 31L32 17L48 31V47H16V31Z" stroke="#FFFFFF" stroke-width="3.4" stroke-linejoin="round"/>
++  <path d="M32 47V32M32 37L25 32M32 35L39 30" stroke="#E0F2FE" stroke-width="3" stroke-linecap="round"/>
++</svg>
 diff --git a/public/icons/homepage.svg b/public/icons/homepage.svg
 new file mode 100644
 index 0000000..7facbe0
@@ -145,6 +224,44 @@ index 0000000..7facbe0
 +  <rect x="34" y="16" width="14" height="14" rx="4" fill="#E0E7FF" fill-opacity="0.9"/>
 +  <rect x="16" y="34" width="14" height="14" rx="4" fill="#E0E7FF" fill-opacity="0.9"/>
 +  <rect x="34" y="34" width="14" height="14" rx="4" fill="#38BDF8"/>
++</svg>
+diff --git a/public/icons/immich.svg b/public/icons/immich.svg
+new file mode 100644
+index 0000000..80988d7
+--- /dev/null
++++ b/public/icons/immich.svg
+@@ -0,0 +1,7 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="im-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#EC4899"/><stop offset="50%" stop-color="#6366F1"/><stop offset="100%" stop-color="#06B6D4"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#im-bg)"/>
++  <rect x="16" y="18" width="32" height="28" rx="5" stroke="#FFFFFF" stroke-width="3.2"/>
++  <circle cx="25" cy="27" r="3" fill="#FFFFFF"/>
++  <path d="M18 42L27 33L34 39L40 32L46 42" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
++</svg>
+diff --git a/public/icons/jellyfin.svg b/public/icons/jellyfin.svg
+new file mode 100644
+index 0000000..a74bfe4
+--- /dev/null
++++ b/public/icons/jellyfin.svg
+@@ -0,0 +1,6 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="jf-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#A855F7"/><stop offset="100%" stop-color="#2563EB"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#jf-bg)"/>
++  <path d="M32 15C24 15 16 38 19 45C22 50 42 50 45 45C48 38 40 15 32 15Z" stroke="#FFFFFF" stroke-width="3.6" fill="none"/>
++  <path d="M32 25C28 25 24 37 26 40C27.5 42.5 36.5 42.5 38 40C40 37 36 25 32 25Z" fill="#E0E7FF"/>
++</svg>
+diff --git a/public/icons/nextcloud.svg b/public/icons/nextcloud.svg
+new file mode 100644
+index 0000000..5a8652f
+--- /dev/null
++++ b/public/icons/nextcloud.svg
+@@ -0,0 +1,7 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="nc-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#0369A1"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#nc-bg)"/>
++  <circle cx="32" cy="32" r="9" stroke="#FFFFFF" stroke-width="3.6"/>
++  <circle cx="17" cy="32" r="5.5" stroke="#E0F2FE" stroke-width="3.2"/>
++  <circle cx="47" cy="32" r="5.5" stroke="#E0F2FE" stroke-width="3.2"/>
 +</svg>
 diff --git a/public/icons/nextjs.svg b/public/icons/nextjs.svg
 new file mode 100644
@@ -199,6 +316,81 @@ index 0000000..0e97156
 +  <path d="M17.5 24L32 32.5L46.5 24" stroke="#FFE4E6" stroke-width="3.2" stroke-linejoin="round"/>
 +  <path d="M32 32.5V48.5" stroke="#FFE4E6" stroke-width="3.2"/>
 +</svg>
+diff --git a/public/icons/portainer.svg b/public/icons/portainer.svg
+new file mode 100644
+index 0000000..54401ee
+--- /dev/null
++++ b/public/icons/portainer.svg
+@@ -0,0 +1,8 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="pt-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#22D3EE"/><stop offset="100%" stop-color="#0E7490"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#pt-bg)"/>
++  <path d="M32 16V44M20 26H44" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round"/>
++  <rect x="19" y="34" width="8" height="8" rx="1.5" fill="#CFFAFE"/>
++  <rect x="37" y="34" width="8" height="8" rx="1.5" fill="#CFFAFE"/>
++  <path d="M16 47H48" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
++</svg>
+diff --git a/public/icons/prometheus.svg b/public/icons/prometheus.svg
+new file mode 100644
+index 0000000..18dac12
+--- /dev/null
++++ b/public/icons/prometheus.svg
+@@ -0,0 +1,6 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="pm-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#F97316"/><stop offset="100%" stop-color="#DC2626"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#pm-bg)"/>
++  <path d="M32 15C36 22 41 25 41 32C41 37 37 40 32 40C27 40 23 37 23 32C23 25 28 22 32 15Z" fill="#FFFFFF"/>
++  <path d="M22 45H42M26 50H38" stroke="#FEE2E2" stroke-width="3.2" stroke-linecap="round"/>
++</svg>
+diff --git a/public/icons/proxmox.svg b/public/icons/proxmox.svg
+new file mode 100644
+index 0000000..ba84821
+--- /dev/null
++++ b/public/icons/proxmox.svg
+@@ -0,0 +1,6 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="px-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FB923C"/><stop offset="100%" stop-color="#C2410C"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#px-bg)"/>
++  <path d="M20 20L32 32L20 44" stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
++  <path d="M44 20L32 32L44 44" stroke="#FED7AA" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
++</svg>
+diff --git a/public/icons/qbittorrent.svg b/public/icons/qbittorrent.svg
+new file mode 100644
+index 0000000..30320a4
+--- /dev/null
++++ b/public/icons/qbittorrent.svg
+@@ -0,0 +1,8 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="qb-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#60A5FA"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#qb-bg)"/>
++  <circle cx="25" cy="31" r="7" stroke="#FFFFFF" stroke-width="3.4"/>
++  <path d="M32 24V46" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round"/>
++  <circle cx="40" cy="33" r="7" stroke="#DBEAFE" stroke-width="3.4"/>
++  <path d="M33 18V40" stroke="#DBEAFE" stroke-width="3.4" stroke-linecap="round"/>
++</svg>
+diff --git a/public/icons/terminal.svg b/public/icons/terminal.svg
+new file mode 100644
+index 0000000..288edbf
+--- /dev/null
++++ b/public/icons/terminal.svg
+@@ -0,0 +1,6 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="tm-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0F172A"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#tm-bg)"/>
++  <path d="M18 24L28 32L18 40" stroke="#38BDF8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
++  <path d="M32 40H46" stroke="#E2E8F0" stroke-width="4" stroke-linecap="round"/>
++</svg>
+diff --git a/public/icons/uptimekuma.svg b/public/icons/uptimekuma.svg
+new file mode 100644
+index 0000000..cf692ad
+--- /dev/null
++++ b/public/icons/uptimekuma.svg
+@@ -0,0 +1,5 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
++  <defs><linearGradient id="uk-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#34D399"/><stop offset="100%" stop-color="#059669"/></linearGradient></defs>
++  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#uk-bg)"/>
++  <path d="M14 34H22L27 21L35 43L40 30H50" stroke="#FFFFFF" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
++</svg>
 diff --git a/src/components/widgets/datetime/datetime.jsx b/src/components/widgets/datetime/datetime.jsx
 index abcd740..604c0a9 100644
 --- a/src/components/widgets/datetime/datetime.jsx
@@ -214,6 +406,43 @@ index abcd740..604c0a9 100644
              {date}
            </span>
          </div>
+diff --git a/src/components/widgets/widget/primary_text.jsx b/src/components/widgets/widget/primary_text.jsx
+index 46b1a2a..be0e2e5 100644
+--- a/src/components/widgets/widget/primary_text.jsx
++++ b/src/components/widgets/widget/primary_text.jsx
+@@ -1,3 +1,3 @@
+ export default function PrimaryText({ children }) {
+-  return <span className="primary-text text-theme-800 dark:text-theme-200 text-sm">{children}</span>;
++  return <span className="primary-text text-theme-800 dark:text-theme-200 text-sm whitespace-nowrap">{children}</span>;
+ }
+diff --git a/src/components/widgets/widget/resource.jsx b/src/components/widgets/widget/resource.jsx
+index 249fd39..35fb35f 100644
+--- a/src/components/widgets/widget/resource.jsx
++++ b/src/components/widgets/widget/resource.jsx
+@@ -24,12 +24,12 @@ export default function Resource({
+           wide ? " min-w-[120px]" : "min-w-[85px]"
+         }`}
+       >
+-        <div className="text-theme-800 dark:text-theme-200 text-xs flex flex-row justify-between gap-2">
++        <div className="text-theme-800 dark:text-theme-200 text-xs flex flex-row justify-between gap-2 whitespace-nowrap">
+           <div className="pl-0.5 resource-value">{value}</div>
+           <div className="pr-1">{label}</div>
+         </div>
+         {expanded && (
+-          <div className="text-theme-800 dark:text-theme-200 text-xs flex flex-row justify-between gap-2">
++          <div className="text-theme-800 dark:text-theme-200 text-xs flex flex-row justify-between gap-2 whitespace-nowrap">
+             <div className="pl-0.5 resource-value">{expandedValue}</div>
+             <div className="pr-1">{expandedLabel}</div>
+           </div>
+diff --git a/src/components/widgets/widget/secondary_text.jsx b/src/components/widgets/widget/secondary_text.jsx
+index fbdf02e..88836c6 100644
+--- a/src/components/widgets/widget/secondary_text.jsx
++++ b/src/components/widgets/widget/secondary_text.jsx
+@@ -1,3 +1,3 @@
+ export default function SecondaryText({ children }) {
+-  return <span className="secondary-text text-theme-800 dark:text-theme-200 text-xs">{children}</span>;
++  return <span className="secondary-text text-theme-800 dark:text-theme-200 text-xs whitespace-nowrap">{children}</span>;
+ }
 diff --git a/src/skeleton/bookmarks.yaml b/src/skeleton/bookmarks.yaml
 index 2b82ea7..cb17ea5 100644
 --- a/src/skeleton/bookmarks.yaml

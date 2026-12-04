@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs><linearGradient id="jf-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#A855F7"/><stop offset="100%" stop-color="#2563EB"/></linearGradient></defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#jf-bg)"/>
+  <path d="M32 15C24 15 16 38 19 45C22 50 42 50 45 45C48 38 40 15 32 15Z" stroke="#FFFFFF" stroke-width="3.6" fill="none"/>
+  <path d="M32 25C28 25 24 37 26 40C27.5 42.5 36.5 42.5 38 40C40 37 36 25 32 25Z" fill="#E0E7FF"/>
+</svg>

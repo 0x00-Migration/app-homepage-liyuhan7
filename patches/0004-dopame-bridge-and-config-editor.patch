@@ -1,21 +1,25 @@
 diff --git a/src/components/dopame/DopameBridge.jsx b/src/components/dopame/DopameBridge.jsx
 new file mode 100644
-index 0000000..ab7b386
+index 0000000..d027a15
 --- /dev/null
 +++ b/src/components/dopame/DopameBridge.jsx
-@@ -0,0 +1,1260 @@
+@@ -0,0 +1,1488 @@
++import { useTranslation } from "next-i18next/pages";
 +import { useCallback, useEffect, useRef, useState } from "react";
 +import { useSWRConfig } from "swr";
 +
 +import QuickManagePanel from "./QuickManagePanel";
 +import {
++  SAFE_APP_PROTOCOLS,
 +  YAML_SNIPPETS,
 +  addBookmarkToYaml,
++  decodeDopameExecUri,
 +  removeBookmarkFromYaml,
 +  removeServiceFromYaml,
 +  updateSettingsInYaml,
 +  upsertServiceInYaml,
 +} from "./configHelpers";
++import { useDopameI18n } from "./i18n";
 +
 +const CONFIG_FILES = [
 +  { name: "services.yaml", label: "services.yaml — Services & live widgets" },
@@ -61,12 +65,35 @@ index 0000000..ab7b386
 +  return new Function("s", "return import(s)")(specifier);
 +}
 +
-+function isExternalHttpUrl(rawUrl) {
-+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
++function classifyInterceptableTarget(rawUrl) {
++  if (typeof rawUrl !== "string") return null;
++  const trimmed = rawUrl.trim();
++  if (!trimmed) return null;
++
++  const lower = trimmed.toLowerCase();
++  if (lower.startsWith("dopame-app://")) {
++    const appId = trimmed.slice("dopame-app://".length).replace(/\/+$/, "").trim();
++    if (/^[A-Za-z0-9._-]+$/.test(appId)) {
++      return { kind: "dopame-app", appId, raw: `dopame-app://${appId}` };
++    }
++    return null;
++  }
++
++  if (lower.startsWith("dopame-exec://")) {
++    const decoded = decodeDopameExecUri(trimmed);
++    if (decoded) {
++      return { kind: "dopame-exec", command: decoded.command, args: decoded.args, raw: trimmed };
++    }
++    return null;
++  }
++
 +  try {
-+    const parsed = new URL(rawUrl, window.location.href);
++    const parsed = new URL(trimmed, window.location.href);
++    if (SAFE_APP_PROTOCOLS.has(parsed.protocol)) {
++      return { kind: "app-protocol", protocol: parsed.protocol, raw: trimmed };
++    }
 +    if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin !== window.location.origin) {
-+      return parsed.toString();
++      return { kind: "external-http", hostname: parsed.hostname, raw: parsed.toString() };
 +    }
 +  } catch {
 +    return null;
@@ -102,6 +129,8 @@ index 0000000..ab7b386
 +
 +export default function DopameBridge() {
 +  const { mutate } = useSWRConfig();
++  const { i18n } = useTranslation();
++  const { lang, t } = useDopameI18n();
 +
 +  const [isOpen, setIsOpen] = useState(false);
 +  const [activeModalTab, setActiveModalTab] = useState("quick");
@@ -113,7 +142,10 @@ index 0000000..ab7b386
 +  const [envContent, setEnvContent] = useState("");
 +  const [assets, setAssets] = useState({ icons: [], images: [] });
 +  const [assetCategory, setAssetCategory] = useState("icons");
++  const [installedApps, setInstalledApps] = useState([]);
++  const [appsLoading, setAppsLoading] = useState(false);
 +  const [uploadingAsset, setUploadingAsset] = useState(false);
++  const [switchingLang, setSwitchingLang] = useState(false);
 +  const [loading, setLoading] = useState(false);
 +  const [saving, setSaving] = useState(false);
 +  const [statusMessage, setStatusMessage] = useState("");
@@ -121,6 +153,8 @@ index 0000000..ab7b386
 +  const [toast, setToast] = useState(null);
 +
 +  const acdeOpenRef = useRef(null);
++  const acdeAppsRef = useRef(null);
++  const acdeLaunchRef = useRef(null);
 +  const toastTimerRef = useRef(null);
 +
 +  const showToast = useCallback((nextToast, durationMs = 3200) => {
@@ -160,56 +194,159 @@ index 0000000..ab7b386
 +    [mutate],
 +  );
 +
-+  const openExternalUrl = useCallback(
-+    async (rawUrl) => {
-+      const externalUrl = isExternalHttpUrl(rawUrl);
-+      if (!externalUrl) {
-+        return { ok: false, error: "Invalid external URL" };
++  const fetchInstalledApps = useCallback(async () => {
++    setAppsLoading(true);
++    try {
++      let appsApi = acdeAppsRef.current;
++      if (!appsApi) {
++        try {
++          const mod = await runtimeImport("acde:apps");
++          appsApi = mod?.apps ?? mod?.default ?? mod;
++          if (appsApi && typeof appsApi.list === "function") {
++            acdeAppsRef.current = appsApi;
++          }
++        } catch {
++          appsApi = null;
++        }
++      }
++      if (!appsApi || typeof appsApi.list !== "function") {
++        setInstalledApps([]);
++        return { supported: false, apps: [] };
++      }
++      const list = await appsApi.list();
++      const normalized = Array.isArray(list)
++        ? list.map((app) => ({
++            id: app.id,
++            label: app.label || app.id,
++            icon: app.icon || null,
++          }))
++        : [];
++      setInstalledApps(normalized);
++      return { supported: true, apps: normalized };
++    } catch (err) {
++      setInstalledApps([]);
++      return { supported: false, apps: [], reason: err?.message || String(err) };
++    } finally {
++      setAppsLoading(false);
++    }
++  }, []);
++
++  const launchTarget = useCallback(
++    async (rawTarget) => {
++      const classified = classifyInterceptableTarget(rawTarget);
++      if (!classified) {
++        return { ok: false, error: "Unsupported or invalid target URI" };
 +      }
 +
-+      let hostname = externalUrl;
-+      try {
-+        hostname = new URL(externalUrl).hostname;
-+      } catch {
-+        // fallback to full URL
++      // 1. Installed Dopame OS app: dopame-app://<appId>
++      if (classified.kind === "dopame-app") {
++        const acdeOpenFn = acdeOpenRef.current;
++        if (typeof acdeOpenFn === "function") {
++          try {
++            await acdeOpenFn(classified.appId);
++            showToast({ kind: "success", text: t("toastLaunched", { target: classified.appId }), url: classified.raw });
++            return { ok: true, method: "acde:open", target: classified.raw, appId: classified.appId };
++          } catch (err) {
++            const reason = err?.message || String(err);
++            showToast(
++              { kind: "error", text: t("toastLaunchFailed", { target: classified.appId, reason }), url: classified.raw },
++              6000,
++            );
++            return { ok: false, error: reason, target: classified.raw };
++          }
++        }
++        const reason = "acde:open is unavailable in this environment";
++        showToast(
++          { kind: "error", text: t("toastLaunchFailed", { target: classified.appId, reason }), url: classified.raw },
++          6000,
++        );
++        return { ok: false, error: reason, target: classified.raw };
 +      }
 +
++      // 2. Local desktop executable: dopame-exec://...
++      if (classified.kind === "dopame-exec") {
++        const argv = [classified.command, ...classified.args];
++        const acdeLaunch = acdeLaunchRef.current;
++        if (acdeLaunch && typeof acdeLaunch.start === "function") {
++          try {
++            await acdeLaunch.start(argv);
++            showToast({ kind: "success", text: t("toastLaunched", { target: classified.command }), url: classified.raw });
++            return { ok: true, method: "acde:launch", target: classified.raw, argv };
++          } catch {
++            // Fall through to local verified host launcher endpoint
++          }
++        }
++
++        try {
++          const res = await fetch("/api/dopame/launch", {
++            method: "POST",
++            headers: { "Content-Type": "application/json" },
++            body: JSON.stringify({ target: classified.raw }),
++          });
++          const data = await res.json().catch(() => ({}));
++          if (res.ok && data?.ok) {
++            showToast({ kind: "success", text: t("toastLaunched", { target: classified.command }), url: classified.raw });
++            return { ok: true, method: "host-launch", target: classified.raw, command: data.command };
++          }
++          const reason = data?.error || `HTTP ${res.status}`;
++          showToast(
++            { kind: "error", text: t("toastLaunchFailed", { target: classified.command, reason }), url: classified.raw },
++            6000,
++          );
++          return { ok: false, error: reason, status: res.status, target: classified.raw };
++        } catch (err) {
++          const reason = err?.message || "Failed to launch local application";
++          showToast(
++            { kind: "error", text: t("toastLaunchFailed", { target: classified.command, reason }), url: classified.raw },
++            6000,
++          );
++          return { ok: false, error: reason, target: classified.raw };
++        }
++      }
++
++      // 3. External http/https or allowlisted desktop protocol URI (vscode://, obsidian://, etc.)
++      const targetLabel = classified.kind === "external-http" ? classified.hostname : classified.raw;
 +      let acdeErrorMessage = null;
 +      const acdeOpenFn = acdeOpenRef.current;
 +
-+      // 1. Primary path: Dopame OS native acde:open (desktop / session mode)
 +      if (typeof acdeOpenFn === "function") {
 +        try {
-+          await acdeOpenFn({ kind: "open-link", url: externalUrl });
-+          showToast({ kind: "success", text: `Opened ${hostname}`, url: externalUrl });
-+          return { ok: true, method: "acde:open", url: externalUrl };
++          await acdeOpenFn({ kind: "open-link", url: classified.raw });
++          showToast({ kind: "success", text: t("toastOpened", { target: targetLabel }), url: classified.raw });
++          return { ok: true, method: "acde:open", url: classified.raw };
 +        } catch (err) {
 +          acdeErrorMessage = err?.message || String(err);
 +        }
 +      }
 +
-+      // 2. Fallback path: host default browser via local Next.js backend (for `acdev dev` standalone mode)
 +      try {
 +        const res = await fetch("/api/dopame/open", {
 +          method: "POST",
 +          headers: { "Content-Type": "application/json" },
-+          body: JSON.stringify({ url: externalUrl }),
++          body: JSON.stringify({ url: classified.raw }),
 +        });
 +        const data = await res.json().catch(() => ({}));
 +        if (res.ok && data?.ok) {
-+          showToast({ kind: "success", text: `Opened ${hostname} in default browser`, url: externalUrl });
-+          return { ok: true, method: "host-browser", url: externalUrl };
++          const msgKey = classified.kind === "external-http" ? "toastOpenedBrowser" : "toastOpened";
++          showToast({ kind: "success", text: t(msgKey, { target: targetLabel }), url: classified.raw });
++          return { ok: true, method: "host-browser", url: classified.raw };
 +        }
 +        const reason = data?.error || `HTTP ${res.status}`;
-+        showToast({ kind: "error", text: `Could not open ${hostname}: ${reason}`, url: externalUrl }, 6000);
-+        return { ok: false, error: reason, acdeError: acdeErrorMessage, url: externalUrl };
++        showToast(
++          { kind: "error", text: t("toastOpenFailed", { target: targetLabel, reason }), url: classified.raw },
++          6000,
++        );
++        return { ok: false, error: reason, status: res.status, acdeError: acdeErrorMessage, url: classified.raw };
 +      } catch (err) {
-+        const reason = err?.message || acdeErrorMessage || "Unable to open external link";
-+        showToast({ kind: "error", text: `Could not open ${hostname}: ${reason}`, url: externalUrl }, 6000);
-+        return { ok: false, error: reason, acdeError: acdeErrorMessage, url: externalUrl };
++        const reason = err?.message || acdeErrorMessage || "Unable to open target";
++        showToast(
++          { kind: "error", text: t("toastOpenFailed", { target: targetLabel, reason }), url: classified.raw },
++          6000,
++        );
++        return { ok: false, error: reason, acdeError: acdeErrorMessage, url: classified.raw };
 +      }
 +    },
-+    [showToast],
++    [showToast, t],
 +  );
 +
 +  const loadAssets = useCallback(async () => {
@@ -225,9 +362,9 @@ index 0000000..ab7b386
 +        images: Array.isArray(data.images) ? data.images : [],
 +      });
 +    } catch (err) {
-+      setErrorMessage(err?.message || "Failed to load custom assets.");
++      setErrorMessage(err?.message || t("errLoadAssets"));
 +    }
-+  }, []);
++  }, [t]);
 +
 +  const loadConfigFiles = useCallback(
 +    async (fileToSelect) => {
@@ -248,19 +385,20 @@ index 0000000..ab7b386
 +        setEditorContent(nextFiles[activeFile] ?? "");
 +        setEnvContent(nextFiles[".env"] ?? "");
 +      } catch (err) {
-+        setErrorMessage(err?.message || "Failed to load configuration files.");
++        setErrorMessage(err?.message || t("errLoadConfig"));
 +      } finally {
 +        setLoading(false);
 +      }
 +    },
-+    [selectedFile],
++    [selectedFile, t],
 +  );
 +
 +  const handleOpenEditor = useCallback(() => {
 +    setIsOpen(true);
 +    loadConfigFiles(selectedFile);
 +    loadAssets();
-+  }, [loadAssets, loadConfigFiles, selectedFile]);
++    fetchInstalledApps();
++  }, [fetchInstalledApps, loadAssets, loadConfigFiles, selectedFile]);
 +
 +  const handleCloseEditor = useCallback(() => {
 +    setIsOpen(false);
@@ -297,8 +435,8 @@ index 0000000..ab7b386
 +        setFiles((prev) => ({ ...prev, [file]: content }));
 +        if (file === selectedFile) setEditorContent(content);
 +        if (file === ".env") setEnvContent(content);
-+        setStatusMessage(successNote || `Saved ${file}.`);
-+        await refreshDashboardCaches();
++        setStatusMessage(successNote || t("statusSavedReload", { file }));
++        await refreshDashboardCaches(false);
 +        if (shouldReload) {
 +          setTimeout(() => {
 +            window.location.reload();
@@ -306,20 +444,46 @@ index 0000000..ab7b386
 +        }
 +        return true;
 +      } catch (err) {
-+        setErrorMessage(err?.message || `Failed to save ${file}.`);
++        setErrorMessage(err?.message || t("errSaveFile", { file }));
 +        return false;
 +      } finally {
 +        setSaving(false);
 +      }
 +    },
-+    [refreshDashboardCaches, selectedFile],
++    [refreshDashboardCaches, selectedFile, t],
 +  );
++
++  const handleToggleLanguage = useCallback(async () => {
++    if (switchingLang) return;
++    const nextLang = lang === "zh-Hans" ? "en" : "zh-Hans";
++    setSwitchingLang(true);
++    showToast({ kind: "success", text: t("toastSwitchingLang") }, 2500);
++    try {
++      const res = await fetch("/api/dopame/config");
++      const data = await res.json();
++      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
++      const updated = updateSettingsInYaml(data?.files?.["settings.yaml"] || "", { language: nextLang });
++      if (updated.error) throw new Error(updated.error);
++      const saveRes = await fetch("/api/dopame/config", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({ file: "settings.yaml", content: updated.yaml }),
++      });
++      if (!saveRes.ok) throw new Error(`HTTP ${saveRes.status}`);
++      await refreshDashboardCaches(false);
++      await i18n?.changeLanguage?.(nextLang).catch(() => null);
++      window.location.reload();
++    } catch (err) {
++      showToast({ kind: "error", text: err?.message || "Failed to switch language" }, 4000);
++      setSwitchingLang(false);
++    }
++  }, [i18n, lang, refreshDashboardCaches, showToast, switchingLang, t]);
 +
 +  const handleSaveConfig = useCallback(async () => {
 +    const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
 +    const targetContent = activeModalTab === "env" ? envContent : editorContent;
-+    await persistFile(targetFile, targetContent, `Saved ${targetFile}. Reloading dashboard...`, true);
-+  }, [activeModalTab, editorContent, envContent, persistFile, selectedFile]);
++    await persistFile(targetFile, targetContent, t("statusSavedReload", { file: targetFile }), true);
++  }, [activeModalTab, editorContent, envContent, persistFile, selectedFile, t]);
 +
 +  const handleResetFile = useCallback(async () => {
 +    const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
@@ -343,17 +507,17 @@ index 0000000..ab7b386
 +      } else {
 +        setEditorContent(nextContent);
 +      }
-+      setStatusMessage(`Restored default ${targetFile}. Reloading dashboard...`);
-+      await refreshDashboardCaches();
++      setStatusMessage(t("statusResetReload", { file: targetFile }));
++      await refreshDashboardCaches(false);
 +      setTimeout(() => {
 +        window.location.reload();
 +      }, 200);
 +    } catch (err) {
-+      setErrorMessage(err?.message || `Failed to reset ${targetFile}.`);
++      setErrorMessage(err?.message || t("errResetFile", { file: targetFile }));
 +    } finally {
 +      setSaving(false);
 +    }
-+  }, [activeModalTab, refreshDashboardCaches, selectedFile]);
++  }, [activeModalTab, refreshDashboardCaches, selectedFile, t]);
 +
 +  const handleImportFile = useCallback(
 +    async (event) => {
@@ -369,20 +533,20 @@ index 0000000..ab7b386
 +        } else {
 +          setEditorContent(text);
 +        }
-+        setStatusMessage(`Imported "${file.name}" into editor. Click Save to apply.`);
++        setStatusMessage(t("statusImported", { name: file.name }));
 +      } catch (err) {
-+        setErrorMessage(err?.message || "Failed to read imported file.");
++        setErrorMessage(err?.message || t("errReadImport"));
 +      }
 +    },
-+    [activeModalTab],
++    [activeModalTab, t],
 +  );
 +
 +  const handleExportFile = useCallback(() => {
 +    const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
 +    const targetContent = activeModalTab === "env" ? envContent : editorContent;
 +    downloadTextFile(targetFile, targetContent);
-+    setStatusMessage(`Exported ${targetFile}.`);
-+  }, [activeModalTab, editorContent, envContent, selectedFile]);
++    setStatusMessage(t("statusExported", { file: targetFile }));
++  }, [activeModalTab, editorContent, envContent, selectedFile, t]);
 +
 +  const handleUploadAsset = useCallback(
 +    async (event) => {
@@ -392,7 +556,7 @@ index 0000000..ab7b386
 +
 +      const safeName = sanitizeAssetFilename(file.name);
 +      if (!safeName) {
-+        setErrorMessage("Invalid filename.");
++        setErrorMessage(t("errInvalidFilename"));
 +        return;
 +      }
 +
@@ -420,15 +584,15 @@ index 0000000..ab7b386
 +        if (!response.ok) {
 +          throw new Error(data?.error || `HTTP ${response.status}`);
 +        }
-+        setStatusMessage(`Uploaded ${data.asset.url}`);
++        setStatusMessage(t("statusUploaded", { url: data.asset.url }));
 +        await loadAssets();
 +      } catch (err) {
-+        setErrorMessage(err?.message || "Failed to upload asset.");
++        setErrorMessage(err?.message || t("errUploadAsset"));
 +      } finally {
 +        setUploadingAsset(false);
 +      }
 +    },
-+    [assetCategory, loadAssets],
++    [assetCategory, loadAssets, t],
 +  );
 +
 +  const handleDeleteAsset = useCallback(
@@ -445,13 +609,13 @@ index 0000000..ab7b386
 +        if (!response.ok) {
 +          throw new Error(data?.error || `HTTP ${response.status}`);
 +        }
-+        setStatusMessage(`Deleted ${category}/${name}`);
++        setStatusMessage(t("statusDeletedAsset", { category, name }));
 +        await loadAssets();
 +      } catch (err) {
-+        setErrorMessage(err?.message || "Failed to delete asset.");
++        setErrorMessage(err?.message || t("errDeleteAsset"));
 +      }
 +    },
-+    [loadAssets],
++    [loadAssets, t],
 +  );
 +
 +  const handleSetWallpaper = useCallback(
@@ -461,9 +625,9 @@ index 0000000..ab7b386
 +        setErrorMessage(res.error);
 +        return;
 +      }
-+      await persistFile("settings.yaml", res.yaml, `Applied wallpaper ${assetUrl}. Reloading dashboard...`, true);
++      await persistFile("settings.yaml", res.yaml, t("statusWallpaperApplied", { url: assetUrl }), true);
 +    },
-+    [files, persistFile],
++    [files, persistFile, t],
 +  );
 +
 +  useEffect(() => {
@@ -478,7 +642,7 @@ index 0000000..ab7b386
 +    return () => window.removeEventListener("keydown", onKeyDown);
 +  }, [handleCloseEditor, isOpen]);
 +
-+  // Register external link bridge (acde:open + standalone host-browser fallback)
++  // Register external link & app launcher bridge (acde:open, acde:apps, optional acde:launch + fallbacks)
 +  useEffect(() => {
 +    let active = true;
 +
@@ -490,12 +654,32 @@ index 0000000..ab7b386
 +          acdeOpenRef.current = openFn;
 +        }
 +      } catch {
-+        // Running outside acde runtime; openExternalUrl will use backend fallback
++        // Running outside acde runtime
++      }
++
++      try {
++        const mod = await runtimeImport("acde:apps");
++        const appsApi = mod?.apps ?? mod?.default ?? mod;
++        if (active && appsApi && typeof appsApi.list === "function") {
++          acdeAppsRef.current = appsApi;
++        }
++      } catch {
++        // acde:apps unavailable
++      }
++
++      try {
++        const mod = await runtimeImport("acde:launch");
++        const launchApi = mod?.launch ?? mod?.default ?? mod;
++        if (active && launchApi && typeof launchApi.start === "function") {
++          acdeLaunchRef.current = launchApi;
++        }
++      } catch {
++        // Optional acde:launch unavailable; falls back to verified /api/dopame/launch
 +      }
 +    })();
 +
 +    const origWindowOpen = typeof window.open === "function" ? window.open.bind(window) : null;
-+    window.__dopameOpenExternal = openExternalUrl;
++    window.__dopameOpenExternal = launchTarget;
 +
 +    const handleClick = (event) => {
 +      if (event.defaultPrevented || event.button !== 0) return;
@@ -504,20 +688,22 @@ index 0000000..ab7b386
 +      const anchor = event.target?.closest?.("a[href]");
 +      if (!anchor) return;
 +
-+      const externalUrl = isExternalHttpUrl(anchor.href);
-+      if (!externalUrl) return;
++      const rawHref = anchor.getAttribute("href") || anchor.href;
++      const classified = classifyInterceptableTarget(rawHref) || classifyInterceptableTarget(anchor.href);
++      if (!classified) return;
 +
 +      event.preventDefault();
-+      openExternalUrl(externalUrl);
++      launchTarget(classified.raw);
 +    };
 +
 +    document.addEventListener("click", handleClick);
 +
 +    if (origWindowOpen) {
 +      window.open = (url, target, features) => {
-+        const externalUrl = isExternalHttpUrl(typeof url === "string" ? url : url?.toString?.());
-+        if (externalUrl) {
-+          openExternalUrl(externalUrl);
++        const raw = typeof url === "string" ? url : url?.toString?.();
++        const classified = classifyInterceptableTarget(raw);
++        if (classified) {
++          launchTarget(classified.raw);
 +          return null;
 +        }
 +        return origWindowOpen(url, target, features);
@@ -530,16 +716,16 @@ index 0000000..ab7b386
 +      if (origWindowOpen) {
 +        window.open = origWindowOpen;
 +      }
-+      if (window.__dopameOpenExternal === openExternalUrl) {
++      if (window.__dopameOpenExternal === launchTarget) {
 +        delete window.__dopameOpenExternal;
 +      }
 +      if (toastTimerRef.current) {
 +        clearTimeout(toastTimerRef.current);
 +      }
 +    };
-+  }, [openExternalUrl]);
++  }, [launchTarget]);
 +
-+  // Register acde:actions handlers (dynamic import only, never top-level)
++  // Register all 11 acde:actions handlers (dynamic import only, never top-level)
 +  useEffect(() => {
 +    let active = true;
 +    const unsubscribers = [];
@@ -563,7 +749,7 @@ index 0000000..ab7b386
 +      if (!saveRes.ok) {
 +        throw new Error(saveData?.error || `Failed to persist ${file} (HTTP ${saveRes.status})`);
 +      }
-+      await refreshDashboardCaches();
++      await refreshDashboardCaches(false);
 +      return saveData;
 +    };
 +
@@ -805,6 +991,9 @@ index 0000000..ab7b386
 +            return { error: { code: "invalid_args", message: result.error } };
 +          }
 +          const saveData = await writeConfigFile("settings.yaml", result.yaml);
++          if (result.applied?.language) {
++            await i18n?.changeLanguage?.(result.applied.language).catch(() => null);
++          }
 +          return {
 +            ok: true,
 +            output: {
@@ -812,6 +1001,35 @@ index 0000000..ab7b386
 +              configDir: saveData?.configDir || configData?.configDir || null,
 +              persisted: true,
 +            },
++          };
++        });
++
++        register("list_installed_apps", async () => {
++          const res = await fetchInstalledApps();
++          return {
++            ok: true,
++            output: res,
++          };
++        });
++
++        register("launch_app", async (args) => {
++          const rawTarget = typeof args?.target === "string" ? args.target.trim() : "";
++          if (!rawTarget) {
++            return { error: { code: "invalid_args", message: "target must be a non-empty string" } };
++          }
++          const normalizedTarget = /^[A-Za-z0-9._-]+$/.test(rawTarget) ? `dopame-app://${rawTarget}` : rawTarget;
++          const result = await launchTarget(normalizedTarget);
++          if (!result.ok) {
++            return {
++              error: {
++                code: result.status === 403 ? "forbidden" : result.status === 400 ? "invalid_args" : "launch_failed",
++                message: result.error || "Failed to launch target",
++              },
++            };
++          }
++          return {
++            ok: true,
++            output: result,
 +          };
 +        });
 +      } catch {
@@ -829,7 +1047,7 @@ index 0000000..ab7b386
 +        }
 +      }
 +    };
-+  }, [refreshDashboardCaches]);
++  }, [fetchInstalledApps, i18n, launchTarget, refreshDashboardCaches]);
 +
 +  const currentSnippets = YAML_SNIPPETS[selectedFile] || [];
 +
@@ -839,7 +1057,7 @@ index 0000000..ab7b386
 +        <div className="container mx-auto px-8 flex items-center justify-center gap-2">
 +          <button
 +            type="button"
-+            aria-label="Edit Config"
++            aria-label={t("editConfig")}
 +            onClick={handleOpenEditor}
 +            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md border border-theme-400/30 bg-white/75 text-theme-900 hover:bg-white/95 dark:bg-white/10 dark:text-white/90 dark:border-white/15 dark:hover:bg-white/20 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400/60"
 +          >
@@ -847,11 +1065,11 @@ index 0000000..ab7b386
 +              <path d="M12 20h9" strokeLinecap="round" strokeLinejoin="round" />
 +              <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" strokeLinecap="round" strokeLinejoin="round" />
 +            </svg>
-+            <span>Edit Config</span>
++            <span>{t("editConfig")}</span>
 +          </button>
 +          <button
 +            type="button"
-+            aria-label="Quick Launch"
++            aria-label={t("quickLaunch")}
 +            onClick={(event) => {
 +              event.stopPropagation();
 +              window.dispatchEvent(new CustomEvent("dopame:quicklaunch"));
@@ -862,10 +1080,23 @@ index 0000000..ab7b386
 +              <circle cx="11" cy="11" r="7" />
 +              <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
 +            </svg>
-+            <span>Quick Launch</span>
++            <span>{t("quickLaunch")}</span>
 +            <kbd className="ml-0.5 rounded px-1 py-0.2 bg-black/10 dark:bg-white/10 text-[10px] font-mono opacity-75">
 +              Ctrl+K
 +            </kbd>
++          </button>
++          <button
++            type="button"
++            aria-label={t("switchLanguageLabel")}
++            onClick={handleToggleLanguage}
++            disabled={switchingLang}
++            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md border border-theme-400/30 bg-white/75 text-theme-900 hover:bg-white/95 dark:bg-white/10 dark:text-white/90 dark:border-white/15 dark:hover:bg-white/20 transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
++          >
++            <svg className="w-3.5 h-3.5 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
++              <circle cx="12" cy="12" r="9" />
++              <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
++            </svg>
++            <span>{t("languageButtonText")}</span>
 +          </button>
 +        </div>
 +      </div>
@@ -885,11 +1116,11 @@ index 0000000..ab7b386
 +              type="button"
 +              onClick={() => {
 +                navigator.clipboard?.writeText?.(toast.url).catch(() => null);
-+                showToast({ kind: "success", text: "Copied URL to clipboard" }, 2000);
++                showToast({ kind: "success", text: t("toastCopiedUrl") }, 2000);
 +              }}
 +              className="rounded-full px-2 py-0.5 bg-white/15 hover:bg-white/25 text-white cursor-pointer"
 +            >
-+              Copy URL
++              {t("copyUrl")}
 +            </button>
 +          )}
 +        </div>
@@ -899,14 +1130,14 @@ index 0000000..ab7b386
 +        <div
 +          role="dialog"
 +          aria-modal="true"
-+          aria-label="Edit Homepage Configuration"
++          aria-label={t("modalTitle")}
 +          data-dopame-modal="true"
 +          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
 +        >
 +          <div className="w-full max-w-3xl rounded-xl shadow-2xl border border-white/15 bg-white/95 dark:bg-slate-900/95 text-theme-900 dark:text-theme-100 flex flex-col max-h-[90vh]">
 +            <div className="flex items-center justify-between px-4 py-3 border-b border-theme-200 dark:border-white/10">
 +              <div>
-+                <h2 className="text-sm font-semibold">Edit Homepage Configuration</h2>
++                <h2 className="text-sm font-semibold">{t("modalTitle")}</h2>
 +                {(activeModalTab === "assets" ? assetsDir : configDir) && (
 +                  <p className="text-xs text-theme-500 dark:text-theme-400 font-mono truncate max-w-xl">
 +                    {activeModalTab === "assets" ? assetsDir : configDir}
@@ -915,11 +1146,11 @@ index 0000000..ab7b386
 +              </div>
 +              <button
 +                type="button"
-+                aria-label="Close Config Editor"
++                aria-label={t("close")}
 +                onClick={handleCloseEditor}
 +                className="rounded-md px-2.5 py-1 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
 +              >
-+                Close
++                {t("close")}
 +              </button>
 +            </div>
 +
@@ -929,10 +1160,10 @@ index 0000000..ab7b386
 +              className="flex flex-wrap items-center gap-1 px-4 pt-3 border-b border-theme-200 dark:border-white/10"
 +            >
 +              {[
-+                { id: "quick", label: "Quick Manage" },
-+                { id: "configs", label: "Config Files (9)" },
-+                { id: "env", label: "Variables (.env)" },
-+                { id: "assets", label: "Assets (Icons & Wallpapers)" },
++                { id: "quick", label: t("tabQuickManage") },
++                { id: "configs", label: t("tabConfigFiles") },
++                { id: "env", label: t("tabVariables") },
++                { id: "assets", label: t("tabAssets") },
 +              ].map((tab) => (
 +                <button
 +                  key={tab.id}
@@ -960,6 +1191,10 @@ index 0000000..ab7b386
 +                <QuickManagePanel
 +                  files={files}
 +                  assets={assets}
++                  installedApps={installedApps}
++                  appsLoading={appsLoading}
++                  onRefreshApps={fetchInstalledApps}
++                  onLaunchTarget={launchTarget}
 +                  busy={loading || saving}
 +                  onError={(msg) => {
 +                    setStatusMessage("");
@@ -969,7 +1204,9 @@ index 0000000..ab7b386
 +                    persistFile(
 +                      file,
 +                      content,
-+                      `${note}.${file === "settings.yaml" ? " Reloading dashboard..." : " Dashboard updated."}`,
++                      file === "settings.yaml"
++                        ? t("statusSavedReloadNote", { note })
++                        : t("statusSavedUpdated", { note }),
 +                      file === "settings.yaml",
 +                    )
 +                  }
@@ -981,11 +1218,11 @@ index 0000000..ab7b386
 +                  <div className="flex flex-wrap items-center justify-between gap-2">
 +                    <div className="flex items-center gap-2">
 +                      <label htmlFor="dopame-config-file" className="text-xs font-medium shrink-0">
-+                        Configuration File
++                        {t("configFile")}
 +                      </label>
 +                      <select
 +                        id="dopame-config-file"
-+                        aria-label="Configuration File"
++                        aria-label={t("configFile")}
 +                        value={selectedFile}
 +                        onChange={handleSelectFile}
 +                        disabled={loading || saving}
@@ -1002,19 +1239,19 @@ index 0000000..ab7b386
 +                    <div className="flex flex-wrap items-center gap-1.5">
 +                      {currentSnippets.length > 0 && (
 +                        <select
-+                          aria-label="Insert Preset Snippet"
++                          aria-label={t("insertPreset")}
 +                          value=""
 +                          onChange={(e) => {
 +                            const idx = Number(e.target.value);
 +                            if (Number.isInteger(idx) && currentSnippets[idx]) {
 +                              setEditorContent((prev) => `${prev.trimEnd()}\n${currentSnippets[idx].snippet.trimStart()}`);
-+                              setStatusMessage(`Inserted "${currentSnippets[idx].label}" snippet.`);
++                              setStatusMessage(t("statusInsertedSnippet", { label: currentSnippets[idx].label }));
 +                            }
 +                          }}
 +                          disabled={loading || saving}
 +                          className="rounded-md border border-sky-400/40 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 cursor-pointer"
 +                        >
-+                          <option value="">+ Insert Preset...</option>
++                          <option value="">{t("insertPreset")}</option>
 +                          {currentSnippets.map((item, index) => (
 +                            <option key={item.label} value={index}>
 +                              {item.label}
@@ -1023,7 +1260,7 @@ index 0000000..ab7b386
 +                        </select>
 +                      )}
 +                      <label className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer">
-+                        Import
++                        {t("importBtn")}
 +                        <input
 +                          type="file"
 +                          accept=".yaml,.yml,.css,.js,.txt"
@@ -1037,7 +1274,7 @@ index 0000000..ab7b386
 +                        disabled={loading || saving}
 +                        className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
 +                      >
-+                        Export
++                        {t("exportBtn")}
 +                      </button>
 +                      <button
 +                        type="button"
@@ -1045,18 +1282,18 @@ index 0000000..ab7b386
 +                        disabled={loading || saving}
 +                        className="rounded-md px-2 py-1 text-[11px] font-medium border border-amber-400/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 cursor-pointer"
 +                      >
-+                        Reset Default
++                        {t("resetDefault")}
 +                      </button>
 +                    </div>
 +                  </div>
 +
 +                  <div className="flex flex-col gap-1">
 +                    <label htmlFor="dopame-config-content" className="text-xs font-medium">
-+                      {selectedFile.endsWith(".yaml") ? "YAML Content" : `File Content (${selectedFile})`}
++                      {selectedFile.endsWith(".yaml") ? t("yamlContent") : t("fileContent", { file: selectedFile })}
 +                    </label>
 +                    <textarea
 +                      id="dopame-config-content"
-+                      aria-label="YAML Content"
++                      aria-label={t("yamlContent")}
 +                      value={editorContent}
 +                      onChange={(e) => setEditorContent(e.target.value)}
 +                      rows={15}
@@ -1071,11 +1308,7 @@ index 0000000..ab7b386
 +              {activeModalTab === "env" && (
 +                <div className="flex flex-col gap-2">
 +                  <div className="flex flex-wrap items-center justify-between gap-2">
-+                    <p className="text-xs text-theme-600 dark:text-theme-400">
-+                      Define <code className="font-mono">HOMEPAGE_VAR_*</code> variables or{" "}
-+                      <code className="font-mono">HTTPS_PROXY</code> here. Stored in{" "}
-+                      <code className="font-mono">ACDE_APP_DATA/config/.env</code>.
-+                    </p>
++                    <p className="text-xs text-theme-600 dark:text-theme-400">{t("envHint")}</p>
 +                    <div className="flex items-center gap-1.5">
 +                      <button
 +                        type="button"
@@ -1083,7 +1316,7 @@ index 0000000..ab7b386
 +                        disabled={loading || saving}
 +                        className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
 +                      >
-+                        Export
++                        {t("exportBtn")}
 +                      </button>
 +                      <button
 +                        type="button"
@@ -1091,16 +1324,16 @@ index 0000000..ab7b386
 +                        disabled={loading || saving}
 +                        className="rounded-md px-2 py-1 text-[11px] font-medium border border-amber-400/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 cursor-pointer"
 +                      >
-+                        Reset Default
++                        {t("resetDefault")}
 +                      </button>
 +                    </div>
 +                  </div>
 +                  <label htmlFor="dopame-env-content" className="text-xs font-medium">
-+                    Environment Variables (.env)
++                    {t("envLabel")}
 +                  </label>
 +                  <textarea
 +                    id="dopame-env-content"
-+                    aria-label="Environment Variables"
++                    aria-label={t("envLabel")}
 +                    value={envContent}
 +                    onChange={(e) => setEnvContent(e.target.value)}
 +                    rows={14}
@@ -1116,11 +1349,11 @@ index 0000000..ab7b386
 +                  <div className="flex flex-wrap items-center justify-between gap-2">
 +                    <div className="flex items-center gap-2">
 +                      <label htmlFor="dopame-asset-category" className="text-xs font-medium">
-+                        Category
++                        {t("assetCategory")}
 +                      </label>
 +                      <select
 +                        id="dopame-asset-category"
-+                        aria-label="Asset Category"
++                        aria-label={t("assetCategory")}
 +                        value={assetCategory}
 +                        onChange={(e) => setAssetCategory(e.target.value)}
 +                        disabled={uploadingAsset}
@@ -1134,7 +1367,7 @@ index 0000000..ab7b386
 +                      </select>
 +                    </div>
 +                    <label className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 cursor-pointer">
-+                      <span>{uploadingAsset ? "Uploading..." : "Upload File"}</span>
++                      <span>{uploadingAsset ? t("uploading") : t("uploadFile")}</span>
 +                      <input
 +                        type="file"
 +                        accept=".png,.jpg,.jpeg,.webp,.gif,.svg,.ico"
@@ -1145,17 +1378,12 @@ index 0000000..ab7b386
 +                    </label>
 +                  </div>
 +
-+                  <p className="text-xs text-theme-600 dark:text-theme-400">
-+                    Use uploaded URLs directly in <code className="font-mono">services.yaml</code> (
-+                    <code className="font-mono">icon: /api/dopame/assets/icons/...</code>) or{" "}
-+                    <code className="font-mono">settings.yaml</code> (
-+                    <code className="font-mono">background.image: /api/dopame/assets/images/...</code>).
-+                  </p>
++                  <p className="text-xs text-theme-600 dark:text-theme-400">{t("assetsHint")}</p>
 +
 +                  <div className="flex flex-col gap-2 max-h-72 overflow-y-auto">
 +                    {(assets[assetCategory] || []).length === 0 ? (
 +                      <div className="rounded-md border border-dashed border-theme-300 dark:border-white/15 p-6 text-center text-xs text-theme-500 dark:text-theme-400">
-+                        No custom {assetCategory} uploaded yet.
++                        {t("noAssetsYet", { category: assetCategory })}
 +                      </div>
 +                    ) : (
 +                      (assets[assetCategory] || []).map((asset) => (
@@ -1183,25 +1411,25 @@ index 0000000..ab7b386
 +                                onClick={() => handleSetWallpaper(asset.url)}
 +                                className="rounded px-2 py-1 text-[11px] font-medium border border-sky-400/40 text-sky-600 dark:text-sky-300 hover:bg-sky-500/15 cursor-pointer"
 +                              >
-+                                Set Wallpaper
++                                {t("setWallpaper")}
 +                              </button>
 +                            )}
 +                            <button
 +                              type="button"
 +                              onClick={() => {
 +                                navigator.clipboard?.writeText?.(asset.url).catch(() => null);
-+                                setStatusMessage(`Copied ${asset.url}`);
++                                setStatusMessage(t("statusCopied", { url: asset.url }));
 +                              }}
 +                              className="rounded px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
 +                            >
-+                              Copy URL
++                              {t("copyUrl")}
 +                            </button>
 +                            <button
 +                              type="button"
 +                              onClick={() => handleDeleteAsset(asset.category, asset.name)}
 +                              className="rounded px-2 py-1 text-[11px] font-medium border border-rose-400/40 text-rose-600 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
 +                            >
-+                              Delete
++                              {t("deleteBtn")}
 +                            </button>
 +                          </div>
 +                        </div>
@@ -1237,7 +1465,7 @@ index 0000000..ab7b386
 +                disabled={loading || saving || uploadingAsset}
 +                className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
 +              >
-+                Reload
++                {t("reload")}
 +              </button>
 +              <button
 +                type="button"
@@ -1245,7 +1473,7 @@ index 0000000..ab7b386
 +                disabled={saving || uploadingAsset}
 +                className="rounded-md px-3 py-1.5 text-xs font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
 +              >
-+                {activeModalTab === "quick" ? "Done" : "Cancel"}
++                {activeModalTab === "quick" ? t("done") : t("cancel")}
 +              </button>
 +              {(activeModalTab === "configs" || activeModalTab === "env") && (
 +                <button
@@ -1254,7 +1482,7 @@ index 0000000..ab7b386
 +                  disabled={loading || saving}
 +                  className="rounded-md px-3.5 py-1.5 text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
 +                >
-+                  {saving ? "Saving..." : activeModalTab === "env" ? "Save Variables" : "Save Config"}
++                  {saving ? t("saving") : activeModalTab === "env" ? t("saveVariables") : t("saveConfig")}
 +                </button>
 +              )}
 +            </div>
@@ -1266,30 +1494,55 @@ index 0000000..ab7b386
 +}
 diff --git a/src/components/dopame/QuickManagePanel.jsx b/src/components/dopame/QuickManagePanel.jsx
 new file mode 100644
-index 0000000..a6e5ea9
+index 0000000..d4cc1c0
 --- /dev/null
 +++ b/src/components/dopame/QuickManagePanel.jsx
-@@ -0,0 +1,619 @@
-+import { useMemo, useState } from "react";
+@@ -0,0 +1,1266 @@
++import * as yaml from "js-yaml";
++import { useEffect, useMemo, useState } from "react";
 +
 +import {
 +  LOCAL_ICON_OPTIONS,
-+  WIDGET_PRESETS,
 +  addBookmarkToYaml,
++  addInfoWidgetToYaml,
++  encodeDopameExecUri,
 +  parseAppearanceSettings,
 +  parseBookmarksList,
++  parseInfoWidgetsList,
 +  parseServicesList,
 +  removeBookmarkFromYaml,
++  removeInfoWidgetFromYaml,
 +  removeServiceFromYaml,
 +  updateSettingsInYaml,
 +  upsertServiceInYaml,
++  validateHttpUrl,
 +} from "./configHelpers";
++import { useDopameI18n } from "./i18n";
++import {
++  ALL_UPSTREAM_SERVICE_WIDGETS,
++  CURATED_SERVICE_WIDGETS,
++  INFO_WIDGET_PRESETS,
++  WIDGET_CATEGORIES,
++  buildGenericServiceWidget,
++} from "./widgetCatalog";
 +
-+export default function QuickManagePanel({ files, assets, busy, onSaveYaml, onError }) {
++export default function QuickManagePanel({
++  files,
++  assets,
++  installedApps,
++  appsLoading,
++  onRefreshApps,
++  onLaunchTarget,
++  busy,
++  onSaveYaml,
++  onError,
++}) {
++  const { lang, t } = useDopameI18n();
 +  const [section, setSection] = useState("services");
 +
 +  const servicesInfo = useMemo(() => parseServicesList(files["services.yaml"] || ""), [files]);
 +  const bookmarksInfo = useMemo(() => parseBookmarksList(files["bookmarks.yaml"] || ""), [files]);
++  const infoWidgets = useMemo(() => parseInfoWidgetsList(files["widgets.yaml"] || ""), [files]);
 +  const initialAppearance = useMemo(() => parseAppearanceSettings(files["settings.yaml"] || ""), [files]);
 +
 +  // Service form state
@@ -1299,10 +1552,20 @@ index 0000000..a6e5ea9
 +  const [svcDesc, setSvcDesc] = useState("");
 +  const [svcIcon, setSvcIcon] = useState("/icons/homepage.svg");
 +  const [svcMonitor, setSvcMonitor] = useState(true);
++  const [widgetMode, setWidgetMode] = useState("curated"); // "curated" | "all"
++  const [widgetCategory, setWidgetCategory] = useState("general");
 +  const [svcPreset, setSvcPreset] = useState("none");
 +  const [svcWidgetUrl, setSvcWidgetUrl] = useState("");
 +  const [svcDockerServer, setSvcDockerServer] = useState("my-docker");
 +  const [svcDockerContainer, setSvcDockerContainer] = useState("");
++  const [allWidgetFilter, setAllWidgetFilter] = useState("");
++  const [genericWidgetType, setGenericWidgetType] = useState("immich");
++  const [genericUrl, setGenericUrl] = useState("");
++  const [genericKey, setGenericKey] = useState("");
++  const [genericUsername, setGenericUsername] = useState("");
++  const [genericPassword, setGenericPassword] = useState("");
++  const [genericFields, setGenericFields] = useState("");
++  const [genericExtraYaml, setGenericExtraYaml] = useState("");
 +
 +  // Bookmark form state
 +  const [bmGroup, setBmGroup] = useState("Community & Docs");
@@ -1311,12 +1574,37 @@ index 0000000..a6e5ea9
 +  const [bmAbbr, setBmAbbr] = useState("");
 +  const [bmDesc, setBmDesc] = useState("");
 +
++  // Info widget form state
++  const [infoPresetType, setInfoPresetType] = useState("greeting");
++  const [infoOptionsYaml, setInfoOptionsYaml] = useState(
++    yaml.dump(INFO_WIDGET_PRESETS.find((p) => p.type === "greeting")?.defaultOptions || {}, { lineWidth: 120 }),
++  );
++
++  // Apps & Launcher form state
++  const [appMode, setAppMode] = useState("protocol"); // "protocol" | "exec"
++  const [appGroup, setAppGroup] = useState("Dopame & Docs");
++  const [appName, setAppName] = useState("");
++  const [appIcon, setAppIcon] = useState("/icons/app-launcher.svg");
++  const [appProtocolUrl, setAppProtocolUrl] = useState("vscode://");
++  const [appExecCmd, setAppExecCmd] = useState("");
++  const [appExecArgs, setAppExecArgs] = useState("");
++
 +  // Appearance form state
 +  const [appTitle, setAppTitle] = useState(initialAppearance.title);
++  const [appLanguage, setAppLanguage] = useState(initialAppearance.language);
 +  const [appHeaderStyle, setAppHeaderStyle] = useState(initialAppearance.headerStyle);
 +  const [appCardBlur, setAppCardBlur] = useState(initialAppearance.cardBlur);
 +  const [appBlockStyle, setAppBlockStyle] = useState(initialAppearance.blockStyle);
 +  const [appWallpaper, setAppWallpaper] = useState(initialAppearance.backgroundImage);
++
++  useEffect(() => {
++    setAppTitle(initialAppearance.title);
++    setAppLanguage(initialAppearance.language);
++    setAppHeaderStyle(initialAppearance.headerStyle);
++    setAppCardBlur(initialAppearance.cardBlur);
++    setAppBlockStyle(initialAppearance.blockStyle);
++    setAppWallpaper(initialAppearance.backgroundImage);
++  }, [initialAppearance]);
 +
 +  const iconChoices = useMemo(
 +    () => [...(assets?.icons || []).map((a) => a.url), ...LOCAL_ICON_OPTIONS],
@@ -1327,26 +1615,70 @@ index 0000000..a6e5ea9
 +    [assets?.images],
 +  );
 +
++  const curatedInCategory = useMemo(
++    () => CURATED_SERVICE_WIDGETS.filter((item) => item.category === widgetCategory),
++    [widgetCategory],
++  );
++
++  const filteredUpstreamWidgets = useMemo(() => {
++    const q = allWidgetFilter.trim().toLowerCase();
++    if (!q) return ALL_UPSTREAM_SERVICE_WIDGETS;
++    return ALL_UPSTREAM_SERVICE_WIDGETS.filter((name) => name.toLowerCase().includes(q));
++  }, [allWidgetFilter]);
++
++  const handleCategoryChange = (nextCat) => {
++    setWidgetCategory(nextCat);
++    setSvcPreset("none");
++    setSvcWidgetUrl("");
++  };
++
 +  const handlePresetChange = (nextPresetId) => {
 +    setSvcPreset(nextPresetId);
-+    const preset = WIDGET_PRESETS.find((p) => p.id === nextPresetId);
-+    if (preset?.defaultUrl) {
-+      setSvcWidgetUrl(preset.defaultUrl);
++    const preset = CURATED_SERVICE_WIDGETS.find((p) => p.id === nextPresetId);
++    if (preset) {
++      setSvcWidgetUrl(preset.defaultUrl || "");
++      if (preset.icon) setSvcIcon(preset.icon);
 +    } else {
 +      setSvcWidgetUrl("");
 +    }
 +  };
 +
++  const handleInfoPresetChange = (nextType) => {
++    setInfoPresetType(nextType);
++    const preset = INFO_WIDGET_PRESETS.find((p) => p.type === nextType);
++    setInfoOptionsYaml(yaml.dump(preset?.defaultOptions || {}, { lineWidth: 120 }));
++  };
++
 +  const handleAddService = async (event) => {
 +    event.preventDefault();
-+    const preset = WIDGET_PRESETS.find((p) => p.id === svcPreset);
 +    let widget;
-+    if (preset?.buildWidget) {
-+      widget = preset.buildWidget(svcWidgetUrl || svcHref, {
-+        server: svcDockerServer,
-+        container: svcDockerContainer,
++
++    if (widgetMode === "all") {
++      const built = buildGenericServiceWidget({
++        type: genericWidgetType,
++        url: genericUrl || svcHref,
++        key: genericKey,
++        username: genericUsername,
++        password: genericPassword,
++        fields: genericFields,
++        extraYaml: genericExtraYaml,
 +      });
++      if (built.error) {
++        onError(built.error);
++        return;
++      }
++      widget = built.widget;
++    } else if (svcPreset !== "none") {
++      const preset = CURATED_SERVICE_WIDGETS.find((p) => p.id === svcPreset);
++      if (preset?.buildWidget) {
++        widget = preset.buildWidget(svcWidgetUrl || svcHref, {
++          server: svcDockerServer,
++          container: svcDockerContainer,
++        });
++      }
 +    }
++
++    const validMonitorUrl = svcMonitor && validateHttpUrl(svcHref) ? svcHref.trim() : "";
 +
 +    const res = upsertServiceInYaml(files["services.yaml"] || "", {
 +      group: svcGroup,
@@ -1354,8 +1686,8 @@ index 0000000..a6e5ea9
 +      href: svcHref,
 +      description: svcDesc,
 +      icon: svcIcon,
-+      siteMonitor: svcMonitor && svcHref.trim() ? svcHref.trim() : "",
-+      ...(svcPreset === "docker"
++      siteMonitor: validMonitorUrl,
++      ...(widgetMode === "curated" && svcPreset === "docker"
 +        ? { server: svcDockerServer, container: svcDockerContainer }
 +        : {}),
 +      ...(widget ? { widget } : {}),
@@ -1372,6 +1704,12 @@ index 0000000..a6e5ea9
 +      setSvcDesc("");
 +      setSvcPreset("none");
 +      setSvcWidgetUrl("");
++      setGenericUrl("");
++      setGenericKey("");
++      setGenericUsername("");
++      setGenericPassword("");
++      setGenericFields("");
++      setGenericExtraYaml("");
 +    }
 +  };
 +
@@ -1415,10 +1753,87 @@ index 0000000..a6e5ea9
 +    await onSaveYaml("bookmarks.yaml", res.yaml, `Removed bookmark "${name}"`);
 +  };
 +
++  const handleAddInfoWidget = async (event) => {
++    event.preventDefault();
++    let parsedOptions = {};
++    if (infoOptionsYaml.trim()) {
++      try {
++        parsedOptions = yaml.load(infoOptionsYaml);
++      } catch (err) {
++        onError(`Invalid YAML options: ${err?.reason || err?.message || "parse error"}`);
++        return;
++      }
++    }
++    const res = addInfoWidgetToYaml(files["widgets.yaml"] || "", {
++      type: infoPresetType,
++      options: parsedOptions ?? {},
++    });
++    if (res.error) {
++      onError(res.error);
++      return;
++    }
++    await onSaveYaml("widgets.yaml", res.yaml, `Added info widget "${infoPresetType}"`);
++  };
++
++  const handleRemoveInfoWidget = async (index) => {
++    const res = removeInfoWidgetFromYaml(files["widgets.yaml"] || "", index);
++    if (res.error) {
++      onError(res.error);
++      return;
++    }
++    await onSaveYaml("widgets.yaml", res.yaml, `Removed info widget "${res.removedType}"`);
++  };
++
++  const handleAddDopameApp = async (app) => {
++    const appId = String(app?.id || "").trim();
++    const label = String(app?.label || appId).trim();
++    if (!appId) return;
++    const res = upsertServiceInYaml(files["services.yaml"] || "", {
++      group: appGroup || "Dopame & Docs",
++      name: label,
++      href: `dopame-app://${appId}`,
++      description: `Dopame OS app (${appId})`,
++      icon: "/icons/app-launcher.svg",
++    });
++    if (res.error) {
++      onError(res.error);
++      return;
++    }
++    await onSaveYaml("services.yaml", res.yaml, t("statusAddedApp", { name: label }));
++  };
++
++  const handleAddNativeApp = async (event) => {
++    event.preventDefault();
++    const targetHref =
++      appMode === "exec" ? encodeDopameExecUri(appExecCmd, appExecArgs) : String(appProtocolUrl || "").trim();
++    if (!targetHref) {
++      onError(appMode === "exec" ? "Executable command is required." : "Protocol URI is required.");
++      return;
++    }
++    const res = upsertServiceInYaml(files["services.yaml"] || "", {
++      group: appGroup || "Dopame & Docs",
++      name: appName,
++      href: targetHref,
++      description: appMode === "exec" ? `Local app: ${appExecCmd.trim()}` : `Desktop shortcut (${targetHref})`,
++      icon: appIcon || "/icons/app-launcher.svg",
++    });
++    if (res.error) {
++      onError(res.error);
++      return;
++    }
++    const ok = await onSaveYaml("services.yaml", res.yaml, t("statusAddedApp", { name: appName.trim() }));
++    if (ok) {
++      setAppName("");
++      setAppExecCmd("");
++      setAppExecArgs("");
++    }
++  };
++
 +  const handleSaveAppearance = async (event) => {
 +    event.preventDefault();
 +    const res = updateSettingsInYaml(files["settings.yaml"] || "", {
 +      title: appTitle,
++      language: appLanguage,
 +      headerStyle: appHeaderStyle,
 +      cardBlur: appCardBlur,
 +      blockStyle: appBlockStyle,
@@ -1436,11 +1851,13 @@ index 0000000..a6e5ea9
 +
 +  return (
 +    <div className="flex flex-col gap-3">
-+      <div className="flex items-center gap-1.5">
++      <div className="flex flex-wrap items-center gap-1.5">
 +        {[
-+          { id: "services", label: `Services (${servicesInfo.items.length})` },
-+          { id: "bookmarks", label: `Bookmarks (${bookmarksInfo.items.length})` },
-+          { id: "appearance", label: "Appearance" },
++          { id: "services", label: t("subServices", { count: servicesInfo.items.length }) },
++          { id: "bookmarks", label: t("subBookmarks", { count: bookmarksInfo.items.length }) },
++          { id: "widgets", label: t("subInfoWidgets", { count: infoWidgets.length }) },
++          { id: "apps", label: t("subApps") },
++          { id: "appearance", label: t("subAppearance") },
 +        ].map((item) => (
 +          <button
 +            key={item.id}
@@ -1465,7 +1882,7 @@ index 0000000..a6e5ea9
 +          >
 +            <div>
 +              <label htmlFor="qm-svc-group" className="block text-[11px] font-medium mb-1">
-+                Group
++                {t("group")}
 +              </label>
 +              <input
 +                id="qm-svc-group"
@@ -1484,11 +1901,11 @@ index 0000000..a6e5ea9
 +
 +            <div>
 +              <label htmlFor="qm-svc-name" className="block text-[11px] font-medium mb-1">
-+                Service Name *
++                {t("serviceName")}
 +              </label>
 +              <input
 +                id="qm-svc-name"
-+                placeholder="e.g. Jellyfin"
++                placeholder={t("serviceNamePlaceholder")}
 +                value={svcName}
 +                onChange={(e) => setSvcName(e.target.value)}
 +                disabled={busy}
@@ -1499,11 +1916,11 @@ index 0000000..a6e5ea9
 +
 +            <div>
 +              <label htmlFor="qm-svc-href" className="block text-[11px] font-medium mb-1">
-+                URL (href)
++                {t("urlHref")}
 +              </label>
 +              <input
 +                id="qm-svc-href"
-+                placeholder="https://example.org"
++                placeholder={t("urlHrefPlaceholder")}
 +                value={svcHref}
 +                onChange={(e) => setSvcHref(e.target.value)}
 +                disabled={busy}
@@ -1513,12 +1930,12 @@ index 0000000..a6e5ea9
 +
 +            <div>
 +              <label htmlFor="qm-svc-icon" className="block text-[11px] font-medium mb-1">
-+                Icon
++                {t("icon")}
 +              </label>
 +              <input
 +                id="qm-svc-icon"
 +                list="qm-icon-choices"
-+                placeholder="/icons/homepage.svg or jellyfin.svg"
++                placeholder={t("iconPlaceholder")}
 +                value={svcIcon}
 +                onChange={(e) => setSvcIcon(e.target.value)}
 +                disabled={busy}
@@ -1533,11 +1950,11 @@ index 0000000..a6e5ea9
 +
 +            <div className="sm:col-span-2">
 +              <label htmlFor="qm-svc-desc" className="block text-[11px] font-medium mb-1">
-+                Description
++                {t("description")}
 +              </label>
 +              <input
 +                id="qm-svc-desc"
-+                placeholder="Short service summary"
++                placeholder={t("descriptionPlaceholder")}
 +                value={svcDesc}
 +                onChange={(e) => setSvcDesc(e.target.value)}
 +                disabled={busy}
@@ -1545,72 +1962,247 @@ index 0000000..a6e5ea9
 +              />
 +            </div>
 +
-+            <div>
-+              <label htmlFor="qm-svc-preset" className="block text-[11px] font-medium mb-1">
-+                Widget Preset
-+              </label>
-+              <select
-+                id="qm-svc-preset"
-+                value={svcPreset}
-+                onChange={(e) => handlePresetChange(e.target.value)}
-+                disabled={busy}
-+                className={inputClass}
++            <div className="sm:col-span-2 flex items-center gap-2 pt-0.5">
++              <button
++                type="button"
++                onClick={() => setWidgetMode("curated")}
++                className={`rounded-md px-2.5 py-1 text-[11px] font-medium border cursor-pointer ${
++                  widgetMode === "curated"
++                    ? "border-sky-400/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
++                    : "border-theme-300 dark:border-white/15 text-theme-600 dark:text-theme-400"
++                }`}
 +              >
-+                {WIDGET_PRESETS.map((p) => (
-+                  <option key={p.id} value={p.id}>
-+                    {p.label}
-+                  </option>
-+                ))}
-+              </select>
++                {t("widgetModeCurated")}
++              </button>
++              <button
++                type="button"
++                onClick={() => setWidgetMode("all")}
++                className={`rounded-md px-2.5 py-1 text-[11px] font-medium border cursor-pointer ${
++                  widgetMode === "all"
++                    ? "border-sky-400/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
++                    : "border-theme-300 dark:border-white/15 text-theme-600 dark:text-theme-400"
++                }`}
++              >
++                {t("widgetModeAll", { count: ALL_UPSTREAM_SERVICE_WIDGETS.length })}
++              </button>
 +            </div>
 +
-+            {svcPreset !== "none" && svcPreset !== "calendar" && svcPreset !== "docker" && (
-+              <div>
-+                <label htmlFor="qm-svc-wurl" className="block text-[11px] font-medium mb-1">
-+                  Widget API / Feed URL
-+                </label>
-+                <input
-+                  id="qm-svc-wurl"
-+                  placeholder="https://..."
-+                  value={svcWidgetUrl}
-+                  onChange={(e) => setSvcWidgetUrl(e.target.value)}
-+                  disabled={busy}
-+                  className={inputClass}
-+                />
-+              </div>
-+            )}
-+
-+            {svcPreset === "docker" && (
-+              <div className="grid grid-cols-2 gap-2">
++            {widgetMode === "curated" ? (
++              <>
 +                <div>
-+                  <label htmlFor="qm-svc-dserver" className="block text-[11px] font-medium mb-1">
-+                    Docker Server
++                  <label htmlFor="qm-svc-cat" className="block text-[11px] font-medium mb-1">
++                    {t("widgetCategory")}
++                  </label>
++                  <select
++                    id="qm-svc-cat"
++                    value={widgetCategory}
++                    onChange={(e) => handleCategoryChange(e.target.value)}
++                    disabled={busy}
++                    className={inputClass}
++                  >
++                    {WIDGET_CATEGORIES.map((c) => (
++                      <option key={c.id} value={c.id}>
++                        {c.label[lang] || c.label.en}
++                      </option>
++                    ))}
++                  </select>
++                </div>
++
++                <div>
++                  <label htmlFor="qm-svc-preset" className="block text-[11px] font-medium mb-1">
++                    {t("widgetPreset")}
++                  </label>
++                  <select
++                    id="qm-svc-preset"
++                    value={svcPreset}
++                    onChange={(e) => handlePresetChange(e.target.value)}
++                    disabled={busy}
++                    className={inputClass}
++                  >
++                    <option value="none">{t("widgetPresetNone")}</option>
++                    {curatedInCategory.map((p) => (
++                      <option key={p.id} value={p.id}>
++                        {p.label[lang] || p.label.en}
++                      </option>
++                    ))}
++                  </select>
++                </div>
++
++                {svcPreset !== "none" && svcPreset !== "calendar" && svcPreset !== "docker" && svcPreset !== "stocks" && (
++                  <div className="sm:col-span-2">
++                    <label htmlFor="qm-svc-wurl" className="block text-[11px] font-medium mb-1">
++                      {t("widgetApiUrl")}
++                    </label>
++                    <input
++                      id="qm-svc-wurl"
++                      placeholder="https://..."
++                      value={svcWidgetUrl}
++                      onChange={(e) => setSvcWidgetUrl(e.target.value)}
++                      disabled={busy}
++                      className={inputClass}
++                    />
++                  </div>
++                )}
++
++                {svcPreset === "docker" && (
++                  <div className="sm:col-span-2 grid grid-cols-2 gap-2">
++                    <div>
++                      <label htmlFor="qm-svc-dserver" className="block text-[11px] font-medium mb-1">
++                        {t("dockerServer")}
++                      </label>
++                      <input
++                        id="qm-svc-dserver"
++                        value={svcDockerServer}
++                        onChange={(e) => setSvcDockerServer(e.target.value)}
++                        disabled={busy}
++                        className={inputClass}
++                      />
++                    </div>
++                    <div>
++                      <label htmlFor="qm-svc-dcontainer" className="block text-[11px] font-medium mb-1">
++                        {t("dockerContainer")}
++                      </label>
++                      <input
++                        id="qm-svc-dcontainer"
++                        placeholder="nginx"
++                        value={svcDockerContainer}
++                        onChange={(e) => setSvcDockerContainer(e.target.value)}
++                        disabled={busy}
++                        className={inputClass}
++                      />
++                    </div>
++                  </div>
++                )}
++              </>
++            ) : (
++              <>
++                <div>
++                  <label htmlFor="qm-all-search" className="block text-[11px] font-medium mb-1">
++                    {t("widgetSearch")}
 +                  </label>
 +                  <input
-+                    id="qm-svc-dserver"
-+                    value={svcDockerServer}
-+                    onChange={(e) => setSvcDockerServer(e.target.value)}
++                    id="qm-all-search"
++                    placeholder={t("widgetSearchPlaceholder")}
++                    value={allWidgetFilter}
++                    onChange={(e) => {
++                      setAllWidgetFilter(e.target.value);
++                      const match = ALL_UPSTREAM_SERVICE_WIDGETS.find((w) =>
++                        w.toLowerCase().includes(e.target.value.trim().toLowerCase()),
++                      );
++                      if (match) setGenericWidgetType(match);
++                    }}
 +                    disabled={busy}
 +                    className={inputClass}
 +                  />
 +                </div>
++
 +                <div>
-+                  <label htmlFor="qm-svc-dcontainer" className="block text-[11px] font-medium mb-1">
-+                    Container Name
++                  <label htmlFor="qm-all-type" className="block text-[11px] font-medium mb-1">
++                    {t("widgetType")}
++                  </label>
++                  <select
++                    id="qm-all-type"
++                    value={genericWidgetType}
++                    onChange={(e) => setGenericWidgetType(e.target.value)}
++                    disabled={busy}
++                    className={inputClass}
++                  >
++                    {filteredUpstreamWidgets.map((w) => (
++                      <option key={w} value={w}>
++                        {w}
++                      </option>
++                    ))}
++                  </select>
++                </div>
++
++                <div>
++                  <label htmlFor="qm-gen-url" className="block text-[11px] font-medium mb-1">
++                    {t("widgetApiUrl")}
 +                  </label>
 +                  <input
-+                    id="qm-svc-dcontainer"
-+                    placeholder="nginx"
-+                    value={svcDockerContainer}
-+                    onChange={(e) => setSvcDockerContainer(e.target.value)}
++                    id="qm-gen-url"
++                    placeholder="http://127.0.0.1:..."
++                    value={genericUrl}
++                    onChange={(e) => setGenericUrl(e.target.value)}
 +                    disabled={busy}
 +                    className={inputClass}
 +                  />
 +                </div>
-+              </div>
++
++                <div>
++                  <label htmlFor="qm-gen-key" className="block text-[11px] font-medium mb-1">
++                    {t("widgetApiKey")}
++                  </label>
++                  <input
++                    id="qm-gen-key"
++                    placeholder="{{HOMEPAGE_VAR_API_KEY}}"
++                    value={genericKey}
++                    onChange={(e) => setGenericKey(e.target.value)}
++                    disabled={busy}
++                    className={inputClass}
++                  />
++                </div>
++
++                <div>
++                  <label htmlFor="qm-gen-user" className="block text-[11px] font-medium mb-1">
++                    {t("widgetUsername")}
++                  </label>
++                  <input
++                    id="qm-gen-user"
++                    value={genericUsername}
++                    onChange={(e) => setGenericUsername(e.target.value)}
++                    disabled={busy}
++                    className={inputClass}
++                  />
++                </div>
++
++                <div>
++                  <label htmlFor="qm-gen-pass" className="block text-[11px] font-medium mb-1">
++                    {t("widgetPassword")}
++                  </label>
++                  <input
++                    id="qm-gen-pass"
++                    placeholder="{{HOMEPAGE_VAR_PASS}}"
++                    value={genericPassword}
++                    onChange={(e) => setGenericPassword(e.target.value)}
++                    disabled={busy}
++                    className={inputClass}
++                  />
++                </div>
++
++                <div className="sm:col-span-2">
++                  <label htmlFor="qm-gen-fields" className="block text-[11px] font-medium mb-1">
++                    {t("widgetFields")}
++                  </label>
++                  <input
++                    id="qm-gen-fields"
++                    placeholder="e.g. users, photos, videos"
++                    value={genericFields}
++                    onChange={(e) => setGenericFields(e.target.value)}
++                    disabled={busy}
++                    className={inputClass}
++                  />
++                </div>
++
++                <div className="sm:col-span-2">
++                  <label htmlFor="qm-gen-extra" className="block text-[11px] font-medium mb-1">
++                    {t("widgetExtraYaml")}
++                  </label>
++                  <textarea
++                    id="qm-gen-extra"
++                    rows={2}
++                    spellCheck={false}
++                    placeholder="version: 2"
++                    value={genericExtraYaml}
++                    onChange={(e) => setGenericExtraYaml(e.target.value)}
++                    disabled={busy}
++                    className={`${inputClass} font-mono`}
++                  />
++                </div>
++              </>
 +            )}
 +
-+            <div className="sm:col-span-2 flex items-center justify-between pt-1">
++            <div className="sm:col-span-2 flex items-center justify-between pt-1 gap-2">
 +              <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
 +                <input
 +                  type="checkbox"
@@ -1618,19 +2210,19 @@ index 0000000..a6e5ea9
 +                  onChange={(e) => setSvcMonitor(e.target.checked)}
 +                  disabled={busy}
 +                />
-+                <span>Enable live siteMonitor latency badge</span>
++                <span>{t("enableSiteMonitor")}</span>
 +              </label>
 +              <button
 +                type="submit"
 +                disabled={busy}
-+                className="rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
++                className="rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer shrink-0"
 +              >
-+                Add / Update Service
++                {t("addOrUpdateService")}
 +              </button>
 +            </div>
 +          </form>
 +
-+          <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto">
++          <div className="flex flex-col gap-1.5 max-h-44 overflow-y-auto">
 +            {servicesInfo.items.map((item) => (
 +              <div
 +                key={`${item.group}::${item.name}`}
@@ -1653,7 +2245,7 @@ index 0000000..a6e5ea9
 +                  onClick={() => handleDeleteService(item.group, item.name)}
 +                  className="rounded px-2 py-0.5 text-[11px] border border-rose-400/40 text-rose-600 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer shrink-0"
 +                >
-+                  Remove
++                  {t("remove")}
 +                </button>
 +              </div>
 +            ))}
@@ -1669,7 +2261,7 @@ index 0000000..a6e5ea9
 +          >
 +            <div>
 +              <label htmlFor="qm-bm-group" className="block text-[11px] font-medium mb-1">
-+                Group
++                {t("group")}
 +              </label>
 +              <input
 +                id="qm-bm-group"
@@ -1688,11 +2280,11 @@ index 0000000..a6e5ea9
 +
 +            <div>
 +              <label htmlFor="qm-bm-name" className="block text-[11px] font-medium mb-1">
-+                Bookmark Name *
++                {t("bookmarkName")}
 +              </label>
 +              <input
 +                id="qm-bm-name"
-+                placeholder="e.g. GitHub"
++                placeholder={t("bookmarkNamePlaceholder")}
 +                value={bmName}
 +                onChange={(e) => setBmName(e.target.value)}
 +                disabled={busy}
@@ -1703,11 +2295,11 @@ index 0000000..a6e5ea9
 +
 +            <div>
 +              <label htmlFor="qm-bm-href" className="block text-[11px] font-medium mb-1">
-+                URL (href) *
++                {t("bookmarkHref")}
 +              </label>
 +              <input
 +                id="qm-bm-href"
-+                placeholder="https://github.com"
++                placeholder={t("bookmarkHrefPlaceholder")}
 +                value={bmHref}
 +                onChange={(e) => setBmHref(e.target.value)}
 +                disabled={busy}
@@ -1718,7 +2310,7 @@ index 0000000..a6e5ea9
 +
 +            <div>
 +              <label htmlFor="qm-bm-abbr" className="block text-[11px] font-medium mb-1">
-+                Abbreviation (optional)
++                {t("abbreviation")}
 +              </label>
 +              <input
 +                id="qm-bm-abbr"
@@ -1733,11 +2325,11 @@ index 0000000..a6e5ea9
 +            <div className="sm:col-span-2 flex items-end gap-2">
 +              <div className="flex-1">
 +                <label htmlFor="qm-bm-desc" className="block text-[11px] font-medium mb-1">
-+                  Description (optional)
++                  {t("descOptional")}
 +                </label>
 +                <input
 +                  id="qm-bm-desc"
-+                  placeholder="Short note"
++                  placeholder={t("descOptionalPlaceholder")}
 +                  value={bmDesc}
 +                  onChange={(e) => setBmDesc(e.target.value)}
 +                  disabled={busy}
@@ -1749,7 +2341,7 @@ index 0000000..a6e5ea9
 +                disabled={busy}
 +                className="rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer shrink-0"
 +              >
-+                Add Bookmark
++                {t("addBookmark")}
 +              </button>
 +            </div>
 +          </form>
@@ -1773,11 +2365,280 @@ index 0000000..a6e5ea9
 +                  onClick={() => handleDeleteBookmark(item.group, item.name)}
 +                  className="rounded px-2 py-0.5 text-[11px] border border-rose-400/40 text-rose-600 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer shrink-0"
 +                >
-+                  Remove
++                  {t("remove")}
 +                </button>
 +              </div>
 +            ))}
 +          </div>
++        </div>
++      )}
++
++      {section === "widgets" && (
++        <div className="flex flex-col gap-3">
++          <form
++            onSubmit={handleAddInfoWidget}
++            className="flex flex-col gap-2.5 rounded-lg border border-theme-200 dark:border-white/10 bg-theme-50/70 dark:bg-white/5 p-3"
++          >
++            <div>
++              <label htmlFor="qm-info-preset" className="block text-[11px] font-medium mb-1">
++                {t("infoWidgetPreset")}
++              </label>
++              <select
++                id="qm-info-preset"
++                value={infoPresetType}
++                onChange={(e) => handleInfoPresetChange(e.target.value)}
++                disabled={busy}
++                className={inputClass}
++              >
++                {INFO_WIDGET_PRESETS.map((p) => (
++                  <option key={p.type} value={p.type}>
++                    {p.label[lang] || p.label.en}
++                  </option>
++                ))}
++              </select>
++            </div>
++
++            <div>
++              <label htmlFor="qm-info-yaml" className="block text-[11px] font-medium mb-1">
++                {t("infoWidgetOptionsYaml")}
++              </label>
++              <textarea
++                id="qm-info-yaml"
++                rows={4}
++                spellCheck={false}
++                value={infoOptionsYaml}
++                onChange={(e) => setInfoOptionsYaml(e.target.value)}
++                disabled={busy}
++                className={`${inputClass} font-mono`}
++              />
++            </div>
++
++            <div className="flex justify-end">
++              <button
++                type="submit"
++                disabled={busy}
++                className="rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
++              >
++                {t("addInfoWidget")}
++              </button>
++            </div>
++          </form>
++
++          <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto">
++            {infoWidgets.length === 0 ? (
++              <div className="rounded-md border border-dashed border-theme-300 dark:border-white/15 p-4 text-center text-xs text-theme-500 dark:text-theme-400">
++                {t("noInfoWidgets")}
++              </div>
++            ) : (
++              infoWidgets.map((w) => (
++                <div
++                  key={`${w.type}-${w.index}`}
++                  className="flex items-center justify-between gap-2 rounded-md border border-theme-200 dark:border-white/10 bg-theme-50/60 dark:bg-white/5 px-3 py-1.5 text-xs"
++                >
++                  <div className="min-w-0 flex items-center gap-2">
++                    <span className="rounded px-1.5 py-0.5 text-[10px] bg-sky-500/20 text-sky-700 dark:text-sky-300 font-mono shrink-0">
++                      {w.type}
++                    </span>
++                    <span className="truncate opacity-80">{w.summary}</span>
++                  </div>
++                  <button
++                    type="button"
++                    disabled={busy}
++                    onClick={() => handleRemoveInfoWidget(w.index)}
++                    className="rounded px-2 py-0.5 text-[11px] border border-rose-400/40 text-rose-600 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer shrink-0"
++                  >
++                    {t("remove")}
++                  </button>
++                </div>
++              ))
++            )}
++          </div>
++        </div>
++      )}
++
++      {section === "apps" && (
++        <div className="flex flex-col gap-3">
++          <div className="rounded-lg border border-theme-200 dark:border-white/10 bg-theme-50/70 dark:bg-white/5 p-3 flex flex-col gap-2">
++            <div className="flex items-center justify-between gap-2">
++              <h3 className="text-xs font-semibold">{t("dopameAppsHeading")}</h3>
++              <button
++                type="button"
++                onClick={onRefreshApps}
++                disabled={appsLoading || busy}
++                className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
++              >
++                {t("refreshApps")}
++              </button>
++            </div>
++            {installedApps.length === 0 ? (
++              <p className="text-[11px] text-theme-500 dark:text-theme-400">{t("dopameAppsEmpty")}</p>
++            ) : (
++              <div className="flex flex-col gap-1.5 max-h-36 overflow-y-auto">
++                {installedApps.map((app) => (
++                  <div
++                    key={app.id}
++                    className="flex items-center justify-between gap-2 rounded-md border border-theme-200 dark:border-white/10 bg-white/60 dark:bg-white/5 px-2.5 py-1.5 text-xs"
++                  >
++                    <div className="min-w-0 flex items-center gap-2">
++                      <span className="font-medium truncate">{app.label || app.id}</span>
++                      <span className="font-mono text-[10px] opacity-60 truncate">{app.id}</span>
++                    </div>
++                    <div className="flex items-center gap-1.5 shrink-0">
++                      <button
++                        type="button"
++                        onClick={() => onLaunchTarget(`dopame-app://${app.id}`)}
++                        className="rounded px-2 py-0.5 text-[11px] border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer"
++                      >
++                        {t("launchNow")}
++                      </button>
++                      <button
++                        type="button"
++                        disabled={busy}
++                        onClick={() => handleAddDopameApp(app)}
++                        className="rounded px-2 py-0.5 text-[11px] bg-sky-600 text-white hover:bg-sky-500 cursor-pointer"
++                      >
++                        {t("addToHomepage")}
++                      </button>
++                    </div>
++                  </div>
++                ))}
++              </div>
++            )}
++          </div>
++
++          <form
++            onSubmit={handleAddNativeApp}
++            className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-lg border border-theme-200 dark:border-white/10 bg-theme-50/70 dark:bg-white/5 p-3"
++          >
++            <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
++              <h3 className="text-xs font-semibold">{t("nativeAppHeading")}</h3>
++              <div className="flex items-center gap-1.5">
++                <button
++                  type="button"
++                  onClick={() => setAppMode("protocol")}
++                  className={`rounded-md px-2 py-1 text-[11px] font-medium border cursor-pointer ${
++                    appMode === "protocol"
++                      ? "border-sky-400/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
++                      : "border-theme-300 dark:border-white/15 text-theme-600 dark:text-theme-400"
++                  }`}
++                >
++                  {t("nativeAppModeProtocol")}
++                </button>
++                <button
++                  type="button"
++                  onClick={() => setAppMode("exec")}
++                  className={`rounded-md px-2 py-1 text-[11px] font-medium border cursor-pointer ${
++                    appMode === "exec"
++                      ? "border-sky-400/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
++                      : "border-theme-300 dark:border-white/15 text-theme-600 dark:text-theme-400"
++                  }`}
++                >
++                  {t("nativeAppModeExec")}
++                </button>
++              </div>
++            </div>
++
++            <div>
++              <label htmlFor="qm-app-group" className="block text-[11px] font-medium mb-1">
++                {t("appGroup")}
++              </label>
++              <input
++                id="qm-app-group"
++                list="qm-service-groups"
++                value={appGroup}
++                onChange={(e) => setAppGroup(e.target.value)}
++                disabled={busy}
++                className={inputClass}
++              />
++            </div>
++
++            <div>
++              <label htmlFor="qm-app-name" className="block text-[11px] font-medium mb-1">
++                {t("appDisplayName")}
++              </label>
++              <input
++                id="qm-app-name"
++                placeholder={t("appDisplayNamePlaceholder")}
++                value={appName}
++                onChange={(e) => setAppName(e.target.value)}
++                disabled={busy}
++                required
++                className={inputClass}
++              />
++            </div>
++
++            {appMode === "protocol" ? (
++              <div>
++                <label htmlFor="qm-app-proto" className="block text-[11px] font-medium mb-1">
++                  {t("appProtocolUrl")}
++                </label>
++                <input
++                  id="qm-app-proto"
++                  placeholder={t("appProtocolPlaceholder")}
++                  value={appProtocolUrl}
++                  onChange={(e) => setAppProtocolUrl(e.target.value)}
++                  disabled={busy}
++                  required
++                  className={inputClass}
++                />
++              </div>
++            ) : (
++              <>
++                <div>
++                  <label htmlFor="qm-app-cmd" className="block text-[11px] font-medium mb-1">
++                    {t("appCommand")}
++                  </label>
++                  <input
++                    id="qm-app-cmd"
++                    placeholder={t("appCommandPlaceholder")}
++                    value={appExecCmd}
++                    onChange={(e) => setAppExecCmd(e.target.value)}
++                    disabled={busy}
++                    required
++                    className={inputClass}
++                  />
++                </div>
++                <div>
++                  <label htmlFor="qm-app-args" className="block text-[11px] font-medium mb-1">
++                    {t("appArgs")}
++                  </label>
++                  <input
++                    id="qm-app-args"
++                    placeholder={t("appArgsPlaceholder")}
++                    value={appExecArgs}
++                    onChange={(e) => setAppExecArgs(e.target.value)}
++                    disabled={busy}
++                    className={inputClass}
++                  />
++                </div>
++              </>
++            )}
++
++            <div>
++              <label htmlFor="qm-app-icon" className="block text-[11px] font-medium mb-1">
++                {t("icon")}
++              </label>
++              <input
++                id="qm-app-icon"
++                list="qm-icon-choices"
++                value={appIcon}
++                onChange={(e) => setAppIcon(e.target.value)}
++                disabled={busy}
++                className={inputClass}
++              />
++            </div>
++
++            <div className="sm:col-span-2 flex items-center justify-between gap-2 pt-1">
++              <span className="text-[11px] text-theme-500 dark:text-theme-400">{t("appLauncherHint")}</span>
++              <button
++                type="submit"
++                disabled={busy}
++                className="rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer shrink-0"
++              >
++                {t("addAppShortcut")}
++              </button>
++            </div>
++          </form>
 +        </div>
 +      )}
 +
@@ -1788,7 +2649,7 @@ index 0000000..a6e5ea9
 +        >
 +          <div>
 +            <label htmlFor="qm-app-title" className="block text-[11px] font-medium mb-1">
-+              Dashboard Title
++              {t("dashboardTitle")}
 +            </label>
 +            <input
 +              id="qm-app-title"
@@ -1800,8 +2661,24 @@ index 0000000..a6e5ea9
 +          </div>
 +
 +          <div>
++            <label htmlFor="qm-app-lang" className="block text-[11px] font-medium mb-1">
++              {t("interfaceLanguage")}
++            </label>
++            <select
++              id="qm-app-lang"
++              value={appLanguage}
++              onChange={(e) => setAppLanguage(e.target.value)}
++              disabled={busy}
++              className={inputClass}
++            >
++              <option value="en">{t("langEn")}</option>
++              <option value="zh-Hans">{t("langZhHans")}</option>
++            </select>
++          </div>
++
++          <div>
 +            <label htmlFor="qm-app-header" className="block text-[11px] font-medium mb-1">
-+              Header Style
++              {t("headerStyle")}
 +            </label>
 +            <select
 +              id="qm-app-header"
@@ -1810,16 +2687,16 @@ index 0000000..a6e5ea9
 +              disabled={busy}
 +              className={inputClass}
 +            >
-+              <option value="boxedWidgets">boxedWidgets (Frosted Boxes)</option>
-+              <option value="boxed">boxed (Unified Bar)</option>
-+              <option value="underlined">underlined (Classic)</option>
-+              <option value="clean">clean (Minimal)</option>
++              <option value="boxedWidgets">{t("headerBoxedWidgets")}</option>
++              <option value="boxed">{t("headerBoxed")}</option>
++              <option value="underlined">{t("headerUnderlined")}</option>
++              <option value="clean">{t("headerClean")}</option>
 +            </select>
 +          </div>
 +
 +          <div>
 +            <label htmlFor="qm-app-blur" className="block text-[11px] font-medium mb-1">
-+              Card Blur
++              {t("cardBlur")}
 +            </label>
 +            <select
 +              id="qm-app-blur"
@@ -1828,7 +2705,7 @@ index 0000000..a6e5ea9
 +              disabled={busy}
 +              className={inputClass}
 +            >
-+              <option value="">None</option>
++              <option value="">{t("blurNone")}</option>
 +              <option value="sm">sm</option>
 +              <option value="md">md</option>
 +              <option value="lg">lg</option>
@@ -1838,7 +2715,7 @@ index 0000000..a6e5ea9
 +
 +          <div>
 +            <label htmlFor="qm-app-block" className="block text-[11px] font-medium mb-1">
-+              Metric Block Style
++              {t("metricBlockStyle")}
 +            </label>
 +            <select
 +              id="qm-app-block"
@@ -1847,19 +2724,19 @@ index 0000000..a6e5ea9
 +              disabled={busy}
 +              className={inputClass}
 +            >
-+              <option value="refined">refined (Tabular Compact)</option>
-+              <option value="default">default (Classic)</option>
++              <option value="refined">{t("blockRefined")}</option>
++              <option value="default">{t("blockDefault")}</option>
 +            </select>
 +          </div>
 +
-+          <div className="sm:col-span-2">
++          <div>
 +            <label htmlFor="qm-app-bg" className="block text-[11px] font-medium mb-1">
-+              Wallpaper Image URL
++              {t("wallpaperUrl")}
 +            </label>
 +            <input
 +              id="qm-app-bg"
 +              list="qm-wallpaper-choices"
-+              placeholder="/images/backdrop.jpg or /api/dopame/assets/images/..."
++              placeholder={t("wallpaperPlaceholder")}
 +              value={appWallpaper}
 +              onChange={(e) => setAppWallpaper(e.target.value)}
 +              disabled={busy}
@@ -1872,16 +2749,14 @@ index 0000000..a6e5ea9
 +            </datalist>
 +          </div>
 +
-+          <div className="sm:col-span-2 flex items-center justify-between pt-1">
-+            <span className="text-[11px] text-theme-500 dark:text-theme-400">
-+              Tip: Use the bottom-left palette &amp; bottom-right theme switch for instant dark/light &amp; 22-color changes.
-+            </span>
++          <div className="sm:col-span-2 flex items-center justify-between pt-1 gap-2">
++            <span className="text-[11px] text-theme-500 dark:text-theme-400">{t("appearanceTip")}</span>
 +            <button
 +              type="submit"
 +              disabled={busy}
 +              className="rounded-md px-3.5 py-1.5 text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer shrink-0"
 +            >
-+              Apply Appearance
++              {t("applyAppearance")}
 +            </button>
 +          </div>
 +        </form>
@@ -1891,16 +2766,20 @@ index 0000000..a6e5ea9
 +}
 diff --git a/src/components/dopame/configHelpers.js b/src/components/dopame/configHelpers.js
 new file mode 100644
-index 0000000..392844f
+index 0000000..f806308
 --- /dev/null
 +++ b/src/components/dopame/configHelpers.js
-@@ -0,0 +1,573 @@
+@@ -0,0 +1,689 @@
 +import * as yaml from "js-yaml";
++
++import { normalizeDopameLang } from "./i18n";
 +
 +export const LOCAL_ICON_OPTIONS = [
 +  "/icons/dopame-community.svg",
 +  "/icons/dopame-docs.svg",
 +  "/icons/homepage.svg",
++  "/icons/app-launcher.svg",
++  "/icons/terminal.svg",
 +  "/icons/npm.svg",
 +  "/icons/github.svg",
 +  "/icons/cloudflare.svg",
@@ -1909,99 +2788,122 @@ index 0000000..392844f
 +  "/icons/calendar.svg",
 +  "/icons/bing.svg",
 +  "/icons/gitee.svg",
++  "/icons/docker.svg",
++  "/icons/portainer.svg",
++  "/icons/proxmox.svg",
++  "/icons/grafana.svg",
++  "/icons/prometheus.svg",
++  "/icons/jellyfin.svg",
++  "/icons/immich.svg",
++  "/icons/gitea.svg",
++  "/icons/nextcloud.svg",
++  "/icons/uptimekuma.svg",
++  "/icons/homeassistant.svg",
++  "/icons/qbittorrent.svg",
++  "/icons/adguard.svg",
 +];
 +
-+export const WIDGET_PRESETS = [
-+  { id: "none", label: "None (Link + optional siteMonitor)", defaultUrl: "" },
-+  {
-+    id: "customapi",
-+    label: "Custom API (Live JSON metrics)",
-+    defaultUrl: "https://registry.npmmirror.com/",
-+    buildWidget: (url) => ({
-+      type: "customapi",
-+      url: url || "https://registry.npmmirror.com/",
-+      refreshInterval: 60000,
-+      mappings: [
-+        { field: "doc_count", label: "Packages", format: "number" },
-+        { field: "download.today", label: "Today DL", format: "number" },
-+      ],
-+    }),
-+  },
-+  {
-+    id: "feed",
-+    label: "RSS / Atom Feed",
-+    defaultUrl: "https://nextjs.org/feed.xml",
-+    buildWidget: (url) => ({
-+      type: "feed",
-+      url: url || "https://nextjs.org/feed.xml",
-+      maxItems: 5,
-+      images: false,
-+    }),
-+  },
-+  {
-+    id: "docker",
-+    label: "Docker Container Stats",
-+    defaultUrl: "",
-+    buildWidget: (_url, extra) => ({
-+      type: "docker",
-+      server: extra?.server || "my-docker",
-+      container: extra?.container || "my-container",
-+    }),
-+  },
-+  {
-+    id: "jellyfin",
-+    label: "Jellyfin Media Server",
-+    defaultUrl: "http://127.0.0.1:8096",
-+    buildWidget: (url) => ({
-+      type: "jellyfin",
-+      url: url || "http://127.0.0.1:8096",
-+      key: "{{HOMEPAGE_VAR_JELLYFIN_KEY}}",
-+      enableBlocks: true,
-+    }),
-+  },
-+  {
-+    id: "gitea",
-+    label: "Gitea Git Server",
-+    defaultUrl: "http://127.0.0.1:3000",
-+    buildWidget: (url) => ({
-+      type: "gitea",
-+      url: url || "http://127.0.0.1:3000",
-+      key: "{{HOMEPAGE_VAR_GITEA_KEY}}",
-+    }),
-+  },
-+  {
-+    id: "prometheus",
-+    label: "Prometheus Metrics",
-+    defaultUrl: "http://127.0.0.1:9090",
-+    buildWidget: (url) => ({
-+      type: "prometheus",
-+      url: url || "http://127.0.0.1:9090",
-+    }),
-+  },
-+  {
-+    id: "grafana",
-+    label: "Grafana Dashboards",
-+    defaultUrl: "http://127.0.0.1:3001",
-+    buildWidget: (url) => ({
-+      type: "grafana",
-+      url: url || "http://127.0.0.1:3001",
-+      username: "admin",
-+      password: "{{HOMEPAGE_VAR_GRAFANA_PASS}}",
-+    }),
-+  },
-+  {
-+    id: "calendar",
-+    label: "Calendar (Monthly View)",
-+    defaultUrl: "",
-+    buildWidget: () => ({
-+      type: "calendar",
-+      firstDayInWeek: "monday",
-+      view: "monthly",
-+      maxEvents: 10,
-+      showTime: true,
-+    }),
-+  },
-+];
++export const SAFE_APP_PROTOCOLS = new Set([
++  "vscode:",
++  "cursor:",
++  "obsidian:",
++  "notion:",
++  "steam:",
++  "weixin:",
++  "wechat:",
++  "feishu:",
++  "lark:",
++  "dingtalk:",
++  "slack:",
++  "discord:",
++  "tg:",
++  "mailto:",
++]);
++
++export function encodeDopameExecUri(command, args = []) {
++  const cmd = String(command || "").trim();
++  if (!cmd) return "";
++  const argList = Array.isArray(args)
++    ? args.map((a) => String(a).trim()).filter(Boolean)
++    : typeof args === "string"
++      ? args
++          .trim()
++          .split(/\s+/)
++          .filter(Boolean)
++      : [];
++  const params = new URLSearchParams();
++  params.set("cmd", cmd);
++  for (const arg of argList) {
++    params.append("arg", arg);
++  }
++  return `dopame-exec://run?${params.toString()}`;
++}
++
++export function decodeDopameExecUri(rawUri) {
++  if (typeof rawUri !== "string" || !rawUri.trim().toLowerCase().startsWith("dopame-exec://")) {
++    return null;
++  }
++  try {
++    const parsed = new URL(rawUri.trim());
++    if (parsed.protocol !== "dopame-exec:") return null;
++    const queryCmd = parsed.searchParams.get("cmd");
++    if (queryCmd && queryCmd.trim()) {
++      return {
++        command: queryCmd.trim(),
++        args: parsed.searchParams.getAll("arg").filter((a) => typeof a === "string" && a.length > 0),
++      };
++    }
++    const rawHostPath = decodeURIComponent(
++      `${parsed.hostname || ""}${parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : ""}`,
++    ).trim();
++    if (!rawHostPath || rawHostPath === "run") return null;
++    return {
++      command: rawHostPath,
++      args: parsed.searchParams.getAll("arg").filter((a) => typeof a === "string" && a.length > 0),
++    };
++  } catch {
++    return null;
++  }
++}
++
++export function validateHttpUrl(rawUrl) {
++  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
++  if (!trimmed) return null;
++  try {
++    const parsed = new URL(trimmed);
++    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
++      return parsed.toString();
++    }
++  } catch {
++    return null;
++  }
++  return null;
++}
++
++export function validateTargetHref(rawUrl) {
++  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
++  if (!trimmed) return null;
++  if (trimmed.toLowerCase().startsWith("dopame-app://")) {
++    const appId = trimmed.slice("dopame-app://".length).replace(/\/+$/, "").trim();
++    if (/^[A-Za-z0-9._-]+$/.test(appId)) {
++      return `dopame-app://${appId}`;
++    }
++    return null;
++  }
++  if (trimmed.toLowerCase().startsWith("dopame-exec://")) {
++    const decoded = decodeDopameExecUri(trimmed);
++    return decoded ? trimmed : null;
++  }
++  try {
++    const parsed = new URL(trimmed);
++    if (parsed.protocol === "http:" || parsed.protocol === "https:" || SAFE_APP_PROTOCOLS.has(parsed.protocol)) {
++      return trimmed;
++    }
++  } catch {
++    return null;
++  }
++  return null;
++}
 +
 +export const YAML_SNIPPETS = {
 +  "services.yaml": [
@@ -2015,11 +2917,31 @@ index 0000000..392844f
 +    },
 +    {
 +      label: "Jellyfin Widget (uses .env key)",
-+      snippet: `\n- Media:\n    - Jellyfin:\n        icon: jellyfin.svg\n        href: http://127.0.0.1:8096\n        description: Self-hosted media server\n        widget:\n          type: jellyfin\n          url: http://127.0.0.1:8096\n          key: "{{HOMEPAGE_VAR_JELLYFIN_KEY}}"\n          enableBlocks: true\n`,
++      snippet: `\n- Media:\n    - Jellyfin:\n        icon: /icons/jellyfin.svg\n        href: http://127.0.0.1:8096\n        description: Self-hosted media server\n        widget:\n          type: jellyfin\n          url: http://127.0.0.1:8096\n          key: "{{HOMEPAGE_VAR_JELLYFIN_KEY}}"\n          enableBlocks: true\n`,
++    },
++    {
++      label: "Immich Photo Server",
++      snippet: `\n- Media:\n    - Immich:\n        icon: /icons/immich.svg\n        href: http://127.0.0.1:2283\n        description: Self-hosted photo library\n        widget:\n          type: immich\n          url: http://127.0.0.1:2283\n          key: "{{HOMEPAGE_VAR_IMMICH_KEY}}"\n          version: 2\n`,
++    },
++    {
++      label: "Portainer Container Manager",
++      snippet: `\n- Infrastructure:\n    - Portainer:\n        icon: /icons/portainer.svg\n        href: http://127.0.0.1:9000\n        description: Docker & stack management\n        widget:\n          type: portainer\n          url: http://127.0.0.1:9000\n          env: 1\n          key: "{{HOMEPAGE_VAR_PORTAINER_KEY}}"\n`,
++    },
++    {
++      label: "Uptime Kuma Monitor",
++      snippet: `\n- Infrastructure:\n    - Uptime Kuma:\n        icon: /icons/uptimekuma.svg\n        href: http://127.0.0.1:3001\n        description: Service uptime monitor\n        widget:\n          type: uptimekuma\n          url: http://127.0.0.1:3001\n          slug: default\n`,
 +    },
 +    {
 +      label: "Docker Container Service Card",
-+      snippet: `\n- Infrastructure:\n    - Nginx Proxy:\n        icon: nginx.svg\n        href: http://127.0.0.1:8080\n        server: my-docker\n        container: nginx\n        widget:\n          type: docker\n          server: my-docker\n          container: nginx\n`,
++      snippet: `\n- Infrastructure:\n    - Nginx Proxy:\n        icon: /icons/docker.svg\n        href: http://127.0.0.1:8080\n        server: my-docker\n        container: nginx\n        widget:\n          type: docker\n          server: my-docker\n          container: nginx\n`,
++    },
++    {
++      label: "Desktop App Shortcut (VS Code)",
++      snippet: `\n- Apps:\n    - VS Code:\n        icon: /icons/terminal.svg\n        href: vscode://\n        description: Launch Visual Studio Code\n`,
++    },
++    {
++      label: "Dopame OS App Shortcut",
++      snippet: `\n- Apps:\n    - Dopame App:\n        icon: /icons/app-launcher.svg\n        href: dopame-app://files\n        description: Launch installed Dopame OS app\n`,
 +    },
 +  ],
 +  "widgets.yaml": [
@@ -2030,6 +2952,14 @@ index 0000000..392844f
 +    {
 +      label: "Greeting Banner",
 +      snippet: `\n- greeting:\n    text_size: xl\n    text: Welcome back\n`,
++    },
++    {
++      label: "Stocks Ticker",
++      snippet: `\n- stocks:\n    watchlist:\n      - AAPL\n      - MSFT\n      - NVDA\n`,
++    },
++    {
++      label: "Glances Remote Host",
++      snippet: `\n- glances:\n    url: http://127.0.0.1:61208\n    cpu: true\n    mem: true\n    version: 4\n`,
 +    },
 +  ],
 +  "docker.yaml": [
@@ -2050,6 +2980,10 @@ index 0000000..392844f
 +  ],
 +  "settings.yaml": [
 +    {
++      label: "Switch Language to Simplified Chinese",
++      snippet: `\nlanguage: zh-Hans\n`,
++    },
++    {
 +      label: "Enable Collapsible Groups",
 +      snippet: `\ngroupsInitiallyCollapsed: false\nuseEqualHeights: true\n`,
 +    },
@@ -2062,20 +2996,6 @@ index 0000000..392844f
 +    .slice(0, 2)
 +    .toUpperCase();
 +  return cleaned || "BM";
-+}
-+
-+function validateHttpUrl(rawUrl) {
-+  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
-+  if (!trimmed) return null;
-+  try {
-+    const parsed = new URL(trimmed);
-+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-+      return parsed.toString();
-+    }
-+  } catch {
-+    return null;
-+  }
-+  return null;
 +}
 +
 +function dumpYamlDoc(data) {
@@ -2148,9 +3068,67 @@ index 0000000..392844f
 +  return { groups, items };
 +}
 +
++export function parseInfoWidgetsList(existingYaml) {
++  const items = [];
++  if (!existingYaml?.trim()) return items;
++  try {
++    const parsed = yaml.load(existingYaml);
++    if (!Array.isArray(parsed)) return items;
++    parsed.forEach((entry, index) => {
++      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
++      const type = Object.keys(entry)[0];
++      if (!type) return;
++      const options = entry[type] && typeof entry[type] === "object" ? entry[type] : {};
++      const summary =
++        options.label ||
++        options.text ||
++        options.url ||
++        (Array.isArray(options.provider) ? options.provider.join(", ") : options.provider) ||
++        (Array.isArray(options.watchlist) ? options.watchlist.join(", ") : "") ||
++        Object.keys(options).slice(0, 4).join(", ");
++      items.push({ index, type, options, summary });
++    });
++  } catch {
++    // ignore parse errors
++  }
++  return items;
++}
++
++export function addInfoWidgetToYaml(existingYaml, { type, options }) {
++  const widgetType = String(type || "").trim();
++  if (!widgetType) return { error: "Info widget type is required." };
++  if (!options || typeof options !== "object" || Array.isArray(options)) {
++    return { error: "Info widget options must be a YAML mapping." };
++  }
++
++  let parsed = [];
++  if (existingYaml?.trim()) {
++    const loaded = yaml.load(existingYaml);
++    if (Array.isArray(loaded)) parsed = loaded;
++  }
++
++  parsed.push({ [widgetType]: options });
++  return { ok: true, yaml: dumpYamlDoc(parsed), type: widgetType };
++}
++
++export function removeInfoWidgetFromYaml(existingYaml, index) {
++  let parsed = [];
++  if (existingYaml?.trim()) {
++    const loaded = yaml.load(existingYaml);
++    if (Array.isArray(loaded)) parsed = loaded;
++  }
++  if (!Number.isInteger(index) || index < 0 || index >= parsed.length) {
++    return { error: "Info widget index out of range." };
++  }
++  const removed = parsed.splice(index, 1)[0];
++  const removedType = removed && typeof removed === "object" ? Object.keys(removed)[0] : "widget";
++  return { ok: true, yaml: dumpYamlDoc(parsed), removedType };
++}
++
 +export function parseAppearanceSettings(existingYaml) {
 +  const defaults = {
 +    title: "Homepage",
++    language: "en",
 +    headerStyle: "boxedWidgets",
 +    cardBlur: "md",
 +    blockStyle: "refined",
@@ -2168,6 +3146,7 @@ index 0000000..392844f
 +          : defaults.backgroundImage;
 +    return {
 +      title: typeof parsed.title === "string" ? parsed.title : defaults.title,
++      language: normalizeDopameLang(parsed.language),
 +      headerStyle: typeof parsed.headerStyle === "string" ? parsed.headerStyle : defaults.headerStyle,
 +      cardBlur: typeof parsed.cardBlur === "string" ? parsed.cardBlur : "",
 +      blockStyle: typeof parsed.blockStyle === "string" ? parsed.blockStyle : "default",
@@ -2180,14 +3159,14 @@ index 0000000..392844f
 +
 +export function addBookmarkToYaml(existingYaml, args) {
 +  const name = typeof args?.name === "string" ? args.name.trim() : "";
-+  const validHref = validateHttpUrl(args?.href);
++  const validHref = validateTargetHref(args?.href);
 +  const groupName =
 +    typeof args?.group === "string" && args.group.trim() ? args.group.trim() : "Community & Docs";
 +  const abbr = typeof args?.abbr === "string" && args.abbr.trim() ? args.abbr.trim() : deriveAbbr(name);
 +  const description = typeof args?.description === "string" ? args.description.trim() : "";
 +
 +  if (!name) return { error: "name must be a non-empty string" };
-+  if (!validHref) return { error: "href must be a valid http or https URL" };
++  if (!validHref) return { error: "href must be a valid http/https, dopame-app://, dopame-exec://, or supported app URI" };
 +
 +  let parsed = [];
 +  if (existingYaml?.trim()) {
@@ -2274,8 +3253,10 @@ index 0000000..392844f
 +    serviceConfig.icon = args.icon.trim();
 +  }
 +  if (args?.href !== undefined && args.href !== "") {
-+    const validHref = validateHttpUrl(args.href);
-+    if (!validHref) return { error: "href must be a valid http or https URL" };
++    const validHref = validateTargetHref(args.href);
++    if (!validHref) {
++      return { error: "href must be a valid http/https, dopame-app://, dopame-exec://, or supported app URI" };
++    }
 +    serviceConfig.href = validHref;
 +  }
 +  if (typeof args?.description === "string" && args.description.trim()) {
@@ -2296,7 +3277,12 @@ index 0000000..392844f
 +    serviceConfig.container = args.container.trim();
 +  }
 +  if (args?.widget !== undefined && args.widget !== null) {
-+    if (typeof args.widget !== "object" || Array.isArray(args.widget) || typeof args.widget.type !== "string" || !args.widget.type.trim()) {
++    if (
++      typeof args.widget !== "object" ||
++      Array.isArray(args.widget) ||
++      typeof args.widget.type !== "string" ||
++      !args.widget.type.trim()
++    ) {
 +      return { error: "widget must be an object containing a non-empty string 'type'" };
 +    }
 +    serviceConfig.widget = args.widget;
@@ -2403,6 +3389,11 @@ index 0000000..392844f
 +    parsed.title = patch.title.trim();
 +    applied.title = parsed.title;
 +  }
++  if (typeof patch?.language === "string" && ["en", "zh-Hans", "zh-CN", "zh-cn"].includes(patch.language.trim())) {
++    const normalized = normalizeDopameLang(patch.language);
++    parsed.language = normalized;
++    applied.language = normalized;
++  }
 +  if (typeof patch?.headerStyle === "string" && ["boxedWidgets", "boxed", "underlined", "clean"].includes(patch.headerStyle)) {
 +    parsed.headerStyle = patch.headerStyle;
 +    applied.headerStyle = parsed.headerStyle;
@@ -2468,6 +3459,1179 @@ index 0000000..392844f
 +
 +  return { ok: true, yaml: dumpYamlDoc(parsed), applied };
 +}
+diff --git a/src/components/dopame/i18n.js b/src/components/dopame/i18n.js
+new file mode 100644
+index 0000000..bc002e1
+--- /dev/null
++++ b/src/components/dopame/i18n.js
+@@ -0,0 +1,376 @@
++import { useTranslation } from "next-i18next/pages";
++import { useCallback, useMemo } from "react";
++
++const DICTIONARY = {
++  en: {
++    // Bottom toolbar
++    editConfig: "Edit Config",
++    quickLaunch: "Quick Launch",
++    switchLanguageLabel: "Switch language to Simplified Chinese",
++    languageButtonText: "中文",
++
++    // Modal header & tabs
++    modalTitle: "Edit Homepage Configuration",
++    close: "Close",
++    done: "Done",
++    cancel: "Cancel",
++    reload: "Reload",
++    saveConfig: "Save Config",
++    saveVariables: "Save Variables",
++    saving: "Saving...",
++    tabQuickManage: "Quick Manage",
++    tabConfigFiles: "Config Files (9)",
++    tabVariables: "Variables (.env)",
++    tabAssets: "Assets (Icons & Wallpapers)",
++
++    // Quick Manage sub-tabs
++    subServices: "Services ({{count}})",
++    subBookmarks: "Bookmarks ({{count}})",
++    subInfoWidgets: "Info Widgets ({{count}})",
++    subApps: "Apps & Launcher",
++    subAppearance: "Appearance",
++
++    // Services form
++    group: "Group",
++    serviceName: "Service Name *",
++    serviceNamePlaceholder: "e.g. Jellyfin",
++    urlHref: "URL / App Target",
++    urlHrefPlaceholder: "https://..., vscode://..., dopame-app://...",
++    icon: "Icon",
++    iconPlaceholder: "/icons/homepage.svg or jellyfin.svg",
++    description: "Description",
++    descriptionPlaceholder: "Short service summary",
++    widgetModeCurated: "Curated Presets (30+)",
++    widgetModeAll: "All Upstream Widgets ({{count}})",
++    widgetCategory: "Widget Category",
++    widgetPreset: "Widget Preset",
++    widgetPresetNone: "None (Link + optional siteMonitor)",
++    widgetSearch: "Search All Widgets",
++    widgetSearchPlaceholder: "Filter by widget type (e.g. immich, proxmox, sonarr)...",
++    widgetType: "Widget Type",
++    widgetApiUrl: "Widget API / Feed URL",
++    widgetApiKey: "API Key / Token (optional)",
++    widgetUsername: "Username (optional)",
++    widgetPassword: "Password (optional)",
++    widgetFields: "Fields (comma-separated, optional)",
++    widgetExtraYaml: "Extra Widget YAML (optional key: value lines)",
++    dockerServer: "Docker Server",
++    dockerContainer: "Container Name",
++    enableSiteMonitor: "Enable live siteMonitor latency badge (http/https only)",
++    addOrUpdateService: "Add / Update Service",
++    remove: "Remove",
++
++    // Bookmarks form
++    bookmarkName: "Bookmark Name *",
++    bookmarkNamePlaceholder: "e.g. GitHub",
++    bookmarkHref: "URL / App Target *",
++    bookmarkHrefPlaceholder: "https://github.com or vscode://",
++    abbreviation: "Abbreviation (optional)",
++    descOptional: "Description (optional)",
++    descOptionalPlaceholder: "Short note",
++    addBookmark: "Add Bookmark",
++
++    // Info widgets (widgets.yaml)
++    infoWidgetPreset: "Info Widget Preset",
++    infoWidgetOptionsYaml: "Options (YAML mapping)",
++    addInfoWidget: "Add Info Widget",
++    noInfoWidgets: "No information bar widgets configured yet.",
++
++    // Apps & Launcher
++    dopameAppsHeading: "Installed Dopame OS Apps",
++    dopameAppsEmpty: "No Dopame OS apps returned by runtime (standalone dev mode or none installed).",
++    refreshApps: "Refresh Apps",
++    addToHomepage: "Add to Dashboard",
++    launchNow: "Launch",
++    nativeAppHeading: "Add Local Desktop App / Protocol Shortcut",
++    nativeAppModeProtocol: "App URI Protocol (e.g. vscode://, obsidian://)",
++    nativeAppModeExec: "Local Executable / Command (dopame-exec://)",
++    appDisplayName: "App Name *",
++    appDisplayNamePlaceholder: "e.g. VS Code or Terminal",
++    appGroup: "Target Group",
++    appProtocolUrl: "Protocol URI *",
++    appProtocolPlaceholder: "vscode://, cursor://, obsidian://, steam://, weixin://...",
++    appCommand: "Executable Path or Command *",
++    appCommandPlaceholder: "e.g. notepad.exe, code, /usr/bin/nautilus",
++    appArgs: "Arguments (optional, space-separated)",
++    appArgsPlaceholder: "e.g. --new-window",
++    addAppShortcut: "Add App Shortcut",
++    appLauncherHint:
++      "Supported URI protocols: vscode, cursor, obsidian, notion, steam, weixin, wechat, feishu, lark, dingtalk, slack, discord, tg, mailto. Local executables must be saved in services.yaml or bookmarks.yaml before launching.",
++
++    // Appearance
++    dashboardTitle: "Dashboard Title",
++    interfaceLanguage: "Interface Language",
++    langEn: "English (en)",
++    langZhHans: "简体中文 (zh-Hans)",
++    headerStyle: "Header Style",
++    headerBoxedWidgets: "boxedWidgets (Frosted Boxes)",
++    headerBoxed: "boxed (Unified Bar)",
++    headerUnderlined: "underlined (Classic)",
++    headerClean: "clean (Minimal)",
++    cardBlur: "Card Blur",
++    blurNone: "None",
++    metricBlockStyle: "Metric Block Style",
++    blockRefined: "refined (Tabular Compact)",
++    blockDefault: "default (Classic)",
++    wallpaperUrl: "Wallpaper Image URL",
++    wallpaperPlaceholder: "/images/backdrop.jpg or /api/dopame/assets/images/...",
++    appearanceTip:
++      "Tip: Use the bottom-left palette & bottom-right theme switch for instant dark/light & 22-color changes.",
++    applyAppearance: "Apply Appearance",
++
++    // Config files tab
++    configFile: "Configuration File",
++    insertPreset: "+ Insert Preset...",
++    importBtn: "Import",
++    exportBtn: "Export",
++    resetDefault: "Reset Default",
++    yamlContent: "YAML Content",
++    fileContent: "File Content ({{file}})",
++
++    // Variables tab
++    envHint:
++      "Define HOMEPAGE_VAR_* secrets or HTTPS_PROXY below and reference them via {{HOMEPAGE_VAR_*}}. Stored locally in ACDE_APP_DATA/config/.env.",
++    envLabel: "Environment Variables (.env)",
++
++    // Assets tab
++    assetCategory: "Category",
++    uploadFile: "Upload File",
++    uploading: "Uploading...",
++    assetsHint:
++      "Use uploaded URLs directly in services.yaml (icon: /api/dopame/assets/icons/...) or settings.yaml (background.image: /api/dopame/assets/images/...).",
++    noAssetsYet: "No custom {{category}} uploaded yet.",
++    setWallpaper: "Set Wallpaper",
++    copyUrl: "Copy URL",
++    deleteBtn: "Delete",
++
++    // Status & Toast messages
++    toastOpened: "Opened {{target}}",
++    toastOpenedBrowser: "Opened {{target}} in default browser",
++    toastLaunched: "Launched {{target}}",
++    toastOpenFailed: "Could not open {{target}}: {{reason}}",
++    toastLaunchFailed: "Could not launch {{target}}: {{reason}}",
++    toastCopiedUrl: "Copied URL to clipboard",
++    toastSwitchingLang: "Switching language...",
++    statusSavedReload: "Saved {{file}}. Reloading dashboard...",
++    statusSavedUpdated: "{{note}}. Dashboard updated.",
++    statusSavedReloadNote: "{{note}}. Reloading dashboard...",
++    statusResetReload: "Restored default {{file}}. Reloading dashboard...",
++    statusImported: "Imported \"{{name}}\" into editor. Click Save to apply.",
++    statusExported: "Exported {{file}}.",
++    statusInsertedSnippet: "Inserted \"{{label}}\" snippet.",
++    statusUploaded: "Uploaded {{url}}",
++    statusDeletedAsset: "Deleted {{category}}/{{name}}",
++    statusCopied: "Copied {{url}}",
++    statusWallpaperApplied: "Applied wallpaper {{url}}. Reloading dashboard...",
++    statusAddedApp: "Added app \"{{name}}\"",
++    errLoadConfig: "Failed to load configuration files.",
++    errLoadAssets: "Failed to load custom assets.",
++    errSaveFile: "Failed to save {{file}}.",
++    errResetFile: "Failed to reset {{file}}.",
++    errReadImport: "Failed to read imported file.",
++    errInvalidFilename: "Invalid filename.",
++    errUploadAsset: "Failed to upload asset.",
++    errDeleteAsset: "Failed to delete asset.",
++  },
++  "zh-Hans": {
++    // Bottom toolbar
++    editConfig: "配置中心",
++    quickLaunch: "快速启动",
++    switchLanguageLabel: "切换语言为英文",
++    languageButtonText: "EN",
++
++    // Modal header & tabs
++    modalTitle: "Homepage 配置中心",
++    close: "关闭",
++    done: "完成",
++    cancel: "取消",
++    reload: "重新加载",
++    saveConfig: "保存配置",
++    saveVariables: "保存变量",
++    saving: "保存中...",
++    tabQuickManage: "快捷管理",
++    tabConfigFiles: "配置文件 (9)",
++    tabVariables: "环境变量 (.env)",
++    tabAssets: "自定义资源",
++
++    // Quick Manage sub-tabs
++    subServices: "服务卡片 ({{count}})",
++    subBookmarks: "书签分组 ({{count}})",
++    subInfoWidgets: "顶栏组件 ({{count}})",
++    subApps: "应用启动器",
++    subAppearance: "外观与语言",
++
++    // Services form
++    group: "所属分组",
++    serviceName: "服务名称 *",
++    serviceNamePlaceholder: "例如：Jellyfin",
++    urlHref: "目标地址 / 应用目标",
++    urlHrefPlaceholder: "https://...、vscode://...、dopame-app://...",
++    icon: "图标",
++    iconPlaceholder: "/icons/homepage.svg 或 jellyfin.svg",
++    description: "简介描述",
++    descriptionPlaceholder: "简短的服务说明",
++    widgetModeCurated: "精选预设 (30+)",
++    widgetModeAll: "全量上游组件 ({{count}})",
++    widgetCategory: "组件分类",
++    widgetPreset: "组件预设",
++    widgetPresetNone: "无（仅链接 / siteMonitor）",
++    widgetSearch: "搜索全部组件",
++    widgetSearchPlaceholder: "输入组件标识过滤（如 immich、proxmox、sonarr）...",
++    widgetType: "组件类型",
++    widgetApiUrl: "组件 API / 订阅地址",
++    widgetApiKey: "API 密钥 / Token（可选）",
++    widgetUsername: "用户名（可选）",
++    widgetPassword: "密码（可选）",
++    widgetFields: "展示字段（逗号分隔，可选）",
++    widgetExtraYaml: "额外组件 YAML 配置（可选，每行 key: value）",
++    dockerServer: "Docker 宿主机名",
++    dockerContainer: "容器名称",
++    enableSiteMonitor: "启用实时 siteMonitor 延迟徽标（仅 http/https）",
++    addOrUpdateService: "添加 / 更新服务",
++    remove: "删除",
++
++    // Bookmarks form
++    bookmarkName: "书签名称 *",
++    bookmarkNamePlaceholder: "例如：GitHub",
++    bookmarkHref: "目标链接 / 协议 *",
++    bookmarkHrefPlaceholder: "https://github.com 或 vscode://",
++    abbreviation: "简称徽章（可选）",
++    descOptional: "备注说明（可选）",
++    descOptionalPlaceholder: "简短备注",
++    addBookmark: "添加书签",
++
++    // Info widgets (widgets.yaml)
++    infoWidgetPreset: "顶栏信息组件预设",
++    infoWidgetOptionsYaml: "组件参数（YAML 映射）",
++    addInfoWidget: "添加顶栏组件",
++    noInfoWidgets: "暂未配置顶栏信息组件。",
++
++    // Apps & Launcher
++    dopameAppsHeading: "已安装的 Dopame OS 应用",
++    dopameAppsEmpty: "当前运行环境未返回已安装 Dopame 应用（单应用独立模式或尚未安装其他应用）。",
++    refreshApps: "刷新应用列表",
++    addToHomepage: "添加到首页",
++    launchNow: "立即打开",
++    nativeAppHeading: "添加本机桌面软件 / 协议快捷方式",
++    nativeAppModeProtocol: "桌面应用协议（如 vscode://、obsidian://）",
++    nativeAppModeExec: "本机可执行程序 / 命令（dopame-exec://）",
++    appDisplayName: "应用名称 *",
++    appDisplayNamePlaceholder: "例如：VS Code 或 终端",
++    appGroup: "目标分组",
++    appProtocolUrl: "协议地址 *",
++    appProtocolPlaceholder: "vscode://、cursor://、obsidian://、steam://、weixin://...",
++    appCommand: "程序路径或命令 *",
++    appCommandPlaceholder: "例如：notepad.exe、code、/usr/bin/nautilus",
++    appArgs: "启动参数（可选，空格分隔）",
++    appArgsPlaceholder: "例如：--new-window",
++    addAppShortcut: "添加应用卡片",
++    appLauncherHint:
++      "支持的桌面协议：vscode、cursor、obsidian、notion、steam、weixin、wechat、feishu、lark、dingtalk、slack、discord、tg、mailto。本机可执行程序须先保存到 services.yaml 或 bookmarks.yaml 后才允许启动。",
++
++    // Appearance
++    dashboardTitle: "仪表盘标题",
++    interfaceLanguage: "界面语言",
++    langEn: "English (en)",
++    langZhHans: "简体中文 (zh-Hans)",
++    headerStyle: "顶栏样式",
++    headerBoxedWidgets: "boxedWidgets（独立毛玻璃卡片）",
++    headerBoxed: "boxed（统一毛玻璃条）",
++    headerUnderlined: "underlined（经典底线）",
++    headerClean: "clean（极简透明）",
++    cardBlur: "卡片毛玻璃强度",
++    blurNone: "无模糊",
++    metricBlockStyle: "指标块风格",
++    blockRefined: "refined（等宽紧凑）",
++    blockDefault: "default（经典样式）",
++    wallpaperUrl: "背景壁纸地址",
++    wallpaperPlaceholder: "/images/backdrop.jpg 或 /api/dopame/assets/images/...",
++    appearanceTip: "提示：点击左下角调色板与右下角明暗开关可随时切换暗/亮模式与 22 套主题色。",
++    applyAppearance: "应用外观设置",
++
++    // Config files tab
++    configFile: "配置文件",
++    insertPreset: "+ 插入预设片段...",
++    importBtn: "导入",
++    exportBtn: "导出",
++    resetDefault: "恢复默认",
++    yamlContent: "YAML 内容",
++    fileContent: "文件内容（{{file}}）",
++
++    // Variables tab
++    envHint:
++      "在此配置 HOMEPAGE_VAR_* 密钥或 HTTPS_PROXY 代理，YAML 中通过 {{HOMEPAGE_VAR_*}} 引用，持久化于 ACDE_APP_DATA/config/.env。",
++    envLabel: "环境变量 (.env)",
++
++    // Assets tab
++    assetCategory: "资源分类",
++    uploadFile: "上传文件",
++    uploading: "上传中...",
++    assetsHint:
++      "上传后的路径可直接用于 services.yaml（icon: /api/dopame/assets/icons/...）或 settings.yaml（background.image: /api/dopame/assets/images/...）。",
++    noAssetsYet: "暂未上传自定义 {{category}} 资源。",
++    setWallpaper: "设为壁纸",
++    copyUrl: "复制路径",
++    deleteBtn: "删除",
++
++    // Status & Toast messages
++    toastOpened: "已打开 {{target}}",
++    toastOpenedBrowser: "已在默认浏览器打开 {{target}}",
++    toastLaunched: "已启动 {{target}}",
++    toastOpenFailed: "无法打开 {{target}}：{{reason}}",
++    toastLaunchFailed: "无法启动 {{target}}：{{reason}}",
++    toastCopiedUrl: "已复制链接到剪贴板",
++    toastSwitchingLang: "正在切换界面语言...",
++    statusSavedReload: "已保存 {{file}}，正在刷新仪表盘...",
++    statusSavedUpdated: "{{note}}，仪表盘已更新。",
++    statusSavedReloadNote: "{{note}}，正在刷新仪表盘...",
++    statusResetReload: "已恢复默认 {{file}}，正在刷新仪表盘...",
++    statusImported: "已导入「{{name}}」到编辑器，请点击保存生效。",
++    statusExported: "已导出 {{file}}。",
++    statusInsertedSnippet: "已插入「{{label}}」预设片段。",
++    statusUploaded: "已上传 {{url}}",
++    statusDeletedAsset: "已删除 {{category}}/{{name}}",
++    statusCopied: "已复制 {{url}}",
++    statusWallpaperApplied: "已应用壁纸 {{url}}，正在刷新仪表盘...",
++    statusAddedApp: "已添加应用「{{name}}」",
++    errLoadConfig: "读取配置文件失败。",
++    errLoadAssets: "读取自定义资源失败。",
++    errSaveFile: "保存 {{file}} 失败。",
++    errResetFile: "重置 {{file}} 失败。",
++    errReadImport: "读取导入文件失败。",
++    errInvalidFilename: "文件名不合法。",
++    errUploadAsset: "上传资源失败。",
++    errDeleteAsset: "删除资源失败。",
++  },
++};
++
++export function normalizeDopameLang(rawLang) {
++  if (!rawLang || typeof rawLang !== "string") return "en";
++  const lower = rawLang.trim().toLowerCase();
++  if (lower === "zh-hans" || lower === "zh-cn" || lower === "zh") {
++    return "zh-Hans";
++  }
++  return "en";
++}
++
++export function useDopameI18n() {
++  const { i18n } = useTranslation();
++  const lang = normalizeDopameLang(i18n?.resolvedLanguage || i18n?.language);
++
++  const t = useCallback(
++    (key, vars) => {
++      const table = DICTIONARY[lang] || DICTIONARY.en;
++      let template = table[key] ?? DICTIONARY.en[key] ?? key;
++      if (vars && typeof vars === "object") {
++        for (const [k, v] of Object.entries(vars)) {
++          template = template.replaceAll(`{{${k}}}`, String(v ?? ""));
++        }
++      }
++      return template;
++    },
++    [lang],
++  );
++
++  return useMemo(() => ({ lang, isZh: lang === "zh-Hans", t }), [lang, t]);
++}
+diff --git a/src/components/dopame/widgetCatalog.js b/src/components/dopame/widgetCatalog.js
+new file mode 100644
+index 0000000..244fde0
+--- /dev/null
++++ b/src/components/dopame/widgetCatalog.js
+@@ -0,0 +1,785 @@
++import * as yaml from "js-yaml";
++
++export const WIDGET_CATEGORIES = [
++  { id: "general", label: { en: "General & Public APIs", "zh-Hans": "公网与通用组件" } },
++  { id: "media", label: { en: "Media & Entertainment", "zh-Hans": "媒体与影音" } },
++  { id: "infra", label: { en: "Containers & Ops", "zh-Hans": "容器与运维监控" } },
++  { id: "dev", label: { en: "Dev, Knowledge & Cloud", "zh-Hans": "开发与知识库" } },
++  { id: "home", label: { en: "Smart Home & Network", "zh-Hans": "智能家居与网络" } },
++];
++
++export const CURATED_SERVICE_WIDGETS = [
++  // General & Public APIs
++  {
++    id: "customapi",
++    category: "general",
++    label: { en: "Custom API (JSON Metrics)", "zh-Hans": "Custom API（实时 JSON 指标）" },
++    defaultUrl: "https://registry.npmmirror.com/",
++    icon: "/icons/npm.svg",
++    buildWidget: (url) => ({
++      type: "customapi",
++      url: url || "https://registry.npmmirror.com/",
++      refreshInterval: 60000,
++      mappings: [
++        { field: "doc_count", label: "Packages", format: "number" },
++        { field: "download.today", label: "Today DL", format: "number" },
++      ],
++    }),
++  },
++  {
++    id: "feed",
++    category: "general",
++    label: { en: "RSS / Atom Feed", "zh-Hans": "RSS / Atom 订阅" },
++    defaultUrl: "https://nextjs.org/feed.xml",
++    icon: "/icons/nextjs.svg",
++    buildWidget: (url) => ({
++      type: "feed",
++      url: url || "https://nextjs.org/feed.xml",
++      maxItems: 5,
++      images: false,
++    }),
++  },
++  {
++    id: "calendar",
++    category: "general",
++    label: { en: "Calendar (Monthly / iCal)", "zh-Hans": "日历（月视图 / iCal）" },
++    defaultUrl: "",
++    icon: "/icons/calendar.svg",
++    buildWidget: () => ({
++      type: "calendar",
++      firstDayInWeek: "monday",
++      view: "monthly",
++      maxEvents: 10,
++      showTime: true,
++    }),
++  },
++  {
++    id: "iframe",
++    category: "general",
++    label: { en: "Embedded Iframe", "zh-Hans": "内嵌 Iframe 页面" },
++    defaultUrl: "https://example.org",
++    icon: "/icons/homepage.svg",
++    buildWidget: (url) => ({
++      type: "iframe",
++      name: "embed",
++      src: url || "https://example.org",
++      classes: "h-60",
++    }),
++  },
++  {
++    id: "stocks",
++    category: "general",
++    label: { en: "Stocks Ticker", "zh-Hans": "股票行情" },
++    defaultUrl: "",
++    icon: "/icons/homepage.svg",
++    buildWidget: () => ({
++      type: "stocks",
++      watchlist: ["AAPL", "MSFT", "NVDA"],
++    }),
++  },
++
++  // Media & Entertainment
++  {
++    id: "jellyfin",
++    category: "media",
++    label: { en: "Jellyfin", "zh-Hans": "Jellyfin 媒体服务器" },
++    defaultUrl: "http://127.0.0.1:8096",
++    icon: "/icons/jellyfin.svg",
++    buildWidget: (url, extra) => ({
++      type: "jellyfin",
++      url: url || "http://127.0.0.1:8096",
++      key: extra?.key || "{{HOMEPAGE_VAR_JELLYFIN_KEY}}",
++      enableBlocks: true,
++    }),
++  },
++  {
++    id: "emby",
++    category: "media",
++    label: { en: "Emby", "zh-Hans": "Emby 媒体服务器" },
++    defaultUrl: "http://127.0.0.1:8096",
++    icon: "/icons/jellyfin.svg",
++    buildWidget: (url, extra) => ({
++      type: "emby",
++      url: url || "http://127.0.0.1:8096",
++      key: extra?.key || "{{HOMEPAGE_VAR_EMBY_KEY}}",
++      enableBlocks: true,
++    }),
++  },
++  {
++    id: "plex",
++    category: "media",
++    label: { en: "Plex", "zh-Hans": "Plex 媒体服务器" },
++    defaultUrl: "http://127.0.0.1:32400",
++    icon: "/icons/jellyfin.svg",
++    buildWidget: (url, extra) => ({
++      type: "plex",
++      url: url || "http://127.0.0.1:32400",
++      key: extra?.key || "{{HOMEPAGE_VAR_PLEX_TOKEN}}",
++    }),
++  },
++  {
++    id: "immich",
++    category: "media",
++    label: { en: "Immich", "zh-Hans": "Immich 相册" },
++    defaultUrl: "http://127.0.0.1:2283",
++    icon: "/icons/immich.svg",
++    buildWidget: (url, extra) => ({
++      type: "immich",
++      url: url || "http://127.0.0.1:2283",
++      key: extra?.key || "{{HOMEPAGE_VAR_IMMICH_KEY}}",
++      version: 2,
++    }),
++  },
++  {
++    id: "audiobookshelf",
++    category: "media",
++    label: { en: "Audiobookshelf", "zh-Hans": "Audiobookshelf 有声书" },
++    defaultUrl: "http://127.0.0.1:13378",
++    icon: "/icons/homepage.svg",
++    buildWidget: (url, extra) => ({
++      type: "audiobookshelf",
++      url: url || "http://127.0.0.1:13378",
++      key: extra?.key || "{{HOMEPAGE_VAR_ABS_KEY}}",
++    }),
++  },
++  {
++    id: "navidrome",
++    category: "media",
++    label: { en: "Navidrome", "zh-Hans": "Navidrome 音乐服务" },
++    defaultUrl: "http://127.0.0.1:4533",
++    icon: "/icons/homepage.svg",
++    buildWidget: (url, extra) => ({
++      type: "navidrome",
++      url: url || "http://127.0.0.1:4533",
++      user: extra?.username || "admin",
++      token: extra?.key || "{{HOMEPAGE_VAR_NAVIDROME_TOKEN}}",
++      salt: "{{HOMEPAGE_VAR_NAVIDROME_SALT}}",
++    }),
++  },
++  {
++    id: "radarr",
++    category: "media",
++    label: { en: "Radarr", "zh-Hans": "Radarr 电影管理" },
++    defaultUrl: "http://127.0.0.1:7878",
++    icon: "/icons/jellyfin.svg",
++    buildWidget: (url, extra) => ({
++      type: "radarr",
++      url: url || "http://127.0.0.1:7878",
++      key: extra?.key || "{{HOMEPAGE_VAR_RADARR_KEY}}",
++    }),
++  },
++  {
++    id: "sonarr",
++    category: "media",
++    label: { en: "Sonarr", "zh-Hans": "Sonarr 剧集管理" },
++    defaultUrl: "http://127.0.0.1:8989",
++    icon: "/icons/jellyfin.svg",
++    buildWidget: (url, extra) => ({
++      type: "sonarr",
++      url: url || "http://127.0.0.1:8989",
++      key: extra?.key || "{{HOMEPAGE_VAR_SONARR_KEY}}",
++    }),
++  },
++  {
++    id: "prowlarr",
++    category: "media",
++    label: { en: "Prowlarr", "zh-Hans": "Prowlarr 索引管理" },
++    defaultUrl: "http://127.0.0.1:9696",
++    icon: "/icons/jellyfin.svg",
++    buildWidget: (url, extra) => ({
++      type: "prowlarr",
++      url: url || "http://127.0.0.1:9696",
++      key: extra?.key || "{{HOMEPAGE_VAR_PROWLARR_KEY}}",
++    }),
++  },
++
++  // Containers & Ops
++  {
++    id: "docker",
++    category: "infra",
++    label: { en: "Docker Container", "zh-Hans": "Docker 容器监控" },
++    defaultUrl: "",
++    icon: "/icons/docker.svg",
++    buildWidget: (_url, extra) => ({
++      type: "docker",
++      server: extra?.server || "my-docker",
++      container: extra?.container || "my-container",
++    }),
++  },
++  {
++    id: "portainer",
++    category: "infra",
++    label: { en: "Portainer", "zh-Hans": "Portainer 容器管理" },
++    defaultUrl: "http://127.0.0.1:9000",
++    icon: "/icons/portainer.svg",
++    buildWidget: (url, extra) => ({
++      type: "portainer",
++      url: url || "http://127.0.0.1:9000",
++      env: 1,
++      key: extra?.key || "{{HOMEPAGE_VAR_PORTAINER_KEY}}",
++    }),
++  },
++  {
++    id: "proxmox",
++    category: "infra",
++    label: { en: "Proxmox VE", "zh-Hans": "Proxmox VE 虚拟化" },
++    defaultUrl: "https://192.168.1.10:8006",
++    icon: "/icons/proxmox.svg",
++    buildWidget: (url, extra) => ({
++      type: "proxmox",
++      url: url || "https://192.168.1.10:8006",
++      username: extra?.username || "root@pam!homepage",
++      password: extra?.password || "{{HOMEPAGE_VAR_PROXMOX_SECRET}}",
++    }),
++  },
++  {
++    id: "truenas",
++    category: "infra",
++    label: { en: "TrueNAS", "zh-Hans": "TrueNAS 存储" },
++    defaultUrl: "http://192.168.1.20",
++    icon: "/icons/proxmox.svg",
++    buildWidget: (url, extra) => ({
++      type: "truenas",
++      url: url || "http://192.168.1.20",
++      key: extra?.key || "{{HOMEPAGE_VAR_TRUENAS_KEY}}",
++    }),
++  },
++  {
++    id: "uptimekuma",
++    category: "infra",
++    label: { en: "Uptime Kuma", "zh-Hans": "Uptime Kuma 拨测监控" },
++    defaultUrl: "http://127.0.0.1:3001",
++    icon: "/icons/uptimekuma.svg",
++    buildWidget: (url) => ({
++      type: "uptimekuma",
++      url: url || "http://127.0.0.1:3001",
++      slug: "default",
++    }),
++  },
++  {
++    id: "beszel",
++    category: "infra",
++    label: { en: "Beszel", "zh-Hans": "Beszel 服务器监控" },
++    defaultUrl: "http://127.0.0.1:8090",
++    icon: "/icons/uptimekuma.svg",
++    buildWidget: (url, extra) => ({
++      type: "beszel",
++      url: url || "http://127.0.0.1:8090",
++      username: extra?.username || "admin@example.com",
++      password: extra?.password || "{{HOMEPAGE_VAR_BESZEL_PASS}}",
++    }),
++  },
++  {
++    id: "glances",
++    category: "infra",
++    label: { en: "Glances", "zh-Hans": "Glances 主机指标" },
++    defaultUrl: "http://127.0.0.1:61208",
++    icon: "/icons/uptimekuma.svg",
++    buildWidget: (url) => ({
++      type: "glances",
++      url: url || "http://127.0.0.1:61208",
++      metric: "cpu",
++      version: 4,
++    }),
++  },
++  {
++    id: "netdata",
++    category: "infra",
++    label: { en: "Netdata", "zh-Hans": "Netdata 实时监控" },
++    defaultUrl: "http://127.0.0.1:19999",
++    icon: "/icons/uptimekuma.svg",
++    buildWidget: (url) => ({
++      type: "netdata",
++      url: url || "http://127.0.0.1:19999",
++    }),
++  },
++  {
++    id: "prometheus",
++    category: "infra",
++    label: { en: "Prometheus", "zh-Hans": "Prometheus 指标库" },
++    defaultUrl: "http://127.0.0.1:9090",
++    icon: "/icons/prometheus.svg",
++    buildWidget: (url) => ({
++      type: "prometheus",
++      url: url || "http://127.0.0.1:9090",
++    }),
++  },
++  {
++    id: "grafana",
++    category: "infra",
++    label: { en: "Grafana", "zh-Hans": "Grafana 可视化看板" },
++    defaultUrl: "http://127.0.0.1:3001",
++    icon: "/icons/grafana.svg",
++    buildWidget: (url, extra) => ({
++      type: "grafana",
++      url: url || "http://127.0.0.1:3001",
++      username: extra?.username || "admin",
++      password: extra?.password || "{{HOMEPAGE_VAR_GRAFANA_PASS}}",
++    }),
++  },
++  {
++    id: "traefik",
++    category: "infra",
++    label: { en: "Traefik", "zh-Hans": "Traefik 反向代理" },
++    defaultUrl: "http://127.0.0.1:8080",
++    icon: "/icons/cloudflare.svg",
++    buildWidget: (url) => ({
++      type: "traefik",
++      url: url || "http://127.0.0.1:8080",
++    }),
++  },
++  {
++    id: "npm",
++    category: "infra",
++    label: { en: "Nginx Proxy Manager", "zh-Hans": "Nginx Proxy Manager 反代" },
++    defaultUrl: "http://127.0.0.1:81",
++    icon: "/icons/cloudflare.svg",
++    buildWidget: (url, extra) => ({
++      type: "npm",
++      url: url || "http://127.0.0.1:81",
++      username: extra?.username || "admin@example.com",
++      password: extra?.password || "{{HOMEPAGE_VAR_NPM_PASS}}",
++    }),
++  },
++
++  // Dev, Knowledge & Cloud
++  {
++    id: "gitea",
++    category: "dev",
++    label: { en: "Gitea", "zh-Hans": "Gitea 代码托管" },
++    defaultUrl: "http://127.0.0.1:3000",
++    icon: "/icons/gitea.svg",
++    buildWidget: (url, extra) => ({
++      type: "gitea",
++      url: url || "http://127.0.0.1:3000",
++      key: extra?.key || "{{HOMEPAGE_VAR_GITEA_KEY}}",
++    }),
++  },
++  {
++    id: "gitlab",
++    category: "dev",
++    label: { en: "GitLab", "zh-Hans": "GitLab 代码平台" },
++    defaultUrl: "https://gitlab.example.com",
++    icon: "/icons/github.svg",
++    buildWidget: (url, extra) => ({
++      type: "gitlab",
++      url: url || "https://gitlab.example.com",
++      user_id: 1,
++      key: extra?.key || "{{HOMEPAGE_VAR_GITLAB_TOKEN}}",
++    }),
++  },
++  {
++    id: "argocd",
++    category: "dev",
++    label: { en: "Argo CD", "zh-Hans": "Argo CD GitOps" },
++    defaultUrl: "https://argocd.example.com",
++    icon: "/icons/docker.svg",
++    buildWidget: (url, extra) => ({
++      type: "argocd",
++      url: url || "https://argocd.example.com",
++      key: extra?.key || "{{HOMEPAGE_VAR_ARGOCD_TOKEN}}",
++    }),
++  },
++  {
++    id: "nextcloud",
++    category: "dev",
++    label: { en: "Nextcloud", "zh-Hans": "Nextcloud 私有云盘" },
++    defaultUrl: "http://127.0.0.1:8080",
++    icon: "/icons/nextcloud.svg",
++    buildWidget: (url, extra) => ({
++      type: "nextcloud",
++      url: url || "http://127.0.0.1:8080",
++      key: extra?.key || "{{HOMEPAGE_VAR_NEXTCLOUD_TOKEN}}",
++    }),
++  },
++  {
++    id: "paperlessngx",
++    category: "dev",
++    label: { en: "Paperless-ngx", "zh-Hans": "Paperless-ngx 文档归档" },
++    defaultUrl: "http://127.0.0.1:8000",
++    icon: "/icons/dopame-docs.svg",
++    buildWidget: (url, extra) => ({
++      type: "paperlessngx",
++      url: url || "http://127.0.0.1:8000",
++      key: extra?.key || "{{HOMEPAGE_VAR_PAPERLESS_KEY}}",
++    }),
++  },
++  {
++    id: "freshrss",
++    category: "dev",
++    label: { en: "FreshRSS", "zh-Hans": "FreshRSS 订阅阅读" },
++    defaultUrl: "http://127.0.0.1:8081",
++    icon: "/icons/dopame-docs.svg",
++    buildWidget: (url, extra) => ({
++      type: "freshrss",
++      url: url || "http://127.0.0.1:8081",
++      username: extra?.username || "admin",
++      password: extra?.password || "{{HOMEPAGE_VAR_FRESHRSS_PASS}}",
++    }),
++  },
++  {
++    id: "linkwarden",
++    category: "dev",
++    label: { en: "Linkwarden", "zh-Hans": "Linkwarden 书签归档" },
++    defaultUrl: "http://127.0.0.1:3000",
++    icon: "/icons/homepage.svg",
++    buildWidget: (url, extra) => ({
++      type: "linkwarden",
++      url: url || "http://127.0.0.1:3000",
++      key: extra?.key || "{{HOMEPAGE_VAR_LINKWARDEN_KEY}}",
++    }),
++  },
++  {
++    id: "karakeep",
++    category: "dev",
++    label: { en: "Karakeep (Hoarder)", "zh-Hans": "Karakeep 稍后阅读" },
++    defaultUrl: "http://127.0.0.1:3000",
++    icon: "/icons/homepage.svg",
++    buildWidget: (url, extra) => ({
++      type: "karakeep",
++      url: url || "http://127.0.0.1:3000",
++      key: extra?.key || "{{HOMEPAGE_VAR_KARAKEEP_KEY}}",
++    }),
++  },
++
++  // Smart Home & Network
++  {
++    id: "homeassistant",
++    category: "home",
++    label: { en: "Home Assistant", "zh-Hans": "Home Assistant 智能家居" },
++    defaultUrl: "http://127.0.0.1:8123",
++    icon: "/icons/homeassistant.svg",
++    buildWidget: (url, extra) => ({
++      type: "homeassistant",
++      url: url || "http://127.0.0.1:8123",
++      key: extra?.key || "{{HOMEPAGE_VAR_HA_TOKEN}}",
++    }),
++  },
++  {
++    id: "adguard",
++    category: "home",
++    label: { en: "AdGuard Home", "zh-Hans": "AdGuard Home 去广告 DNS" },
++    defaultUrl: "http://127.0.0.1:3000",
++    icon: "/icons/adguard.svg",
++    buildWidget: (url, extra) => ({
++      type: "adguard",
++      url: url || "http://127.0.0.1:3000",
++      username: extra?.username || "admin",
++      password: extra?.password || "{{HOMEPAGE_VAR_ADGUARD_PASS}}",
++    }),
++  },
++  {
++    id: "pihole",
++    category: "home",
++    label: { en: "Pi-hole", "zh-Hans": "Pi-hole DNS 过滤" },
++    defaultUrl: "http://127.0.0.1:8080",
++    icon: "/icons/adguard.svg",
++    buildWidget: (url, extra) => ({
++      type: "pihole",
++      url: url || "http://127.0.0.1:8080",
++      version: 6,
++      key: extra?.key || "{{HOMEPAGE_VAR_PIHOLE_KEY}}",
++    }),
++  },
++  {
++    id: "qbittorrent",
++    category: "home",
++    label: { en: "qBittorrent", "zh-Hans": "qBittorrent 下载器" },
++    defaultUrl: "http://127.0.0.1:8080",
++    icon: "/icons/qbittorrent.svg",
++    buildWidget: (url, extra) => ({
++      type: "qbittorrent",
++      url: url || "http://127.0.0.1:8080",
++      username: extra?.username || "admin",
++      password: extra?.password || "{{HOMEPAGE_VAR_QBIT_PASS}}",
++    }),
++  },
++  {
++    id: "syncthing",
++    category: "home",
++    label: { en: "Syncthing", "zh-Hans": "Syncthing 文件同步" },
++    defaultUrl: "http://127.0.0.1:8384",
++    icon: "/icons/nextcloud.svg",
++    buildWidget: (url, extra) => ({
++      type: "syncthing",
++      url: url || "http://127.0.0.1:8384",
++      key: extra?.key || "{{HOMEPAGE_VAR_SYNCTHING_KEY}}",
++    }),
++  },
++  {
++    id: "tailscale",
++    category: "home",
++    label: { en: "Tailscale", "zh-Hans": "Tailscale 异地组网" },
++    defaultUrl: "https://login.tailscale.com",
++    icon: "/icons/cloudflare.svg",
++    buildWidget: (_url, extra) => ({
++      type: "tailscale",
++      deviceid: extra?.username || "your-device-id",
++      key: extra?.key || "{{HOMEPAGE_VAR_TAILSCALE_KEY}}",
++    }),
++  },
++];
++
++// Full upstream service widget registry synchronized with src/widgets/widgets.js (+ calendar, docker, iframe)
++export const ALL_UPSTREAM_SERVICE_WIDGETS = [
++  "adguard",
++  "apcups",
++  "arcane",
++  "argocd",
++  "atsumeru",
++  "audiobookshelf",
++  "authentik",
++  "autobrr",
++  "azuredevops",
++  "backrest",
++  "bazarr",
++  "beszel",
++  "booklore",
++  "bookorbit",
++  "caddy",
++  "calendar",
++  "calibreweb",
++  "changedetectionio",
++  "channelsdvrserver",
++  "checkmk",
++  "cloudflared",
++  "coinmarketcap",
++  "crowdsec",
++  "customapi",
++  "deluge",
++  "develancacheui",
++  "diskstation",
++  "dispatcharr",
++  "docker",
++  "dockhand",
++  "downloadstation",
++  "duplicati",
++  "emby",
++  "esphome",
++  "evcc",
++  "feed",
++  "filebrowser",
++  "fileflows",
++  "firefly",
++  "flood",
++  "freshrss",
++  "frigate",
++  "fritzbox",
++  "gamedig",
++  "gatus",
++  "ghostfolio",
++  "gitea",
++  "gitlab",
++  "glances",
++  "gluetun",
++  "gotify",
++  "grafana",
++  "hdhomerun",
++  "headscale",
++  "healthchecks",
++  "hoarder",
++  "homeassistant",
++  "homebox",
++  "homebridge",
++  "ical",
++  "iframe",
++  "immich",
++  "jackett",
++  "jdownloader",
++  "jellyfin",
++  "jellyseerr",
++  "jellystat",
++  "karakeep",
++  "kavita",
++  "komga",
++  "komodo",
++  "kopia",
++  "lidarr",
++  "linkwarden",
++  "lubelogger",
++  "mailcow",
++  "maintainerr",
++  "mastodon",
++  "mealie",
++  "medusa",
++  "mikrotik",
++  "minecraft",
++  "miniflux",
++  "mjpeg",
++  "moonraker",
++  "mylar",
++  "myspeed",
++  "navidrome",
++  "netalertx",
++  "netbird",
++  "netdata",
++  "nextcloud",
++  "nextdns",
++  "npm",
++  "ntfy",
++  "nzbget",
++  "octoprint",
++  "omada",
++  "ombi",
++  "opendtu",
++  "openmediavault",
++  "openwrt",
++  "opnsense",
++  "overseerr",
++  "pangolin",
++  "paperlessngx",
++  "peanut",
++  "pfsense",
++  "photoprism",
++  "pialert",
++  "pihole",
++  "plantit",
++  "plex",
++  "portainer",
++  "prometheus",
++  "prometheusmetric",
++  "prowlarr",
++  "proxmox",
++  "proxmoxbackupserver",
++  "pterodactyl",
++  "pulse",
++  "pyload",
++  "qbittorrent",
++  "qnap",
++  "qui",
++  "radarr",
++  "readarr",
++  "romm",
++  "rutorrent",
++  "sabnzbd",
++  "scrutiny",
++  "seerr",
++  "slskd",
++  "sonarr",
++  "sparkyfitness",
++  "speedtest",
++  "spoolman",
++  "sportarr",
++  "stash",
++  "stocks",
++  "strelaysrv",
++  "suwayomi",
++  "swagdashboard",
++  "syncthing",
++  "tailscale",
++  "tandoor",
++  "tautulli",
++  "tdarr",
++  "technitium",
++  "tracearr",
++  "traefik",
++  "transmission",
++  "trilium",
++  "truenas",
++  "tubearchivist",
++  "unifi",
++  "unifi_console",
++  "unifi_drive",
++  "unmanic",
++  "unraid",
++  "uptimekuma",
++  "uptimerobot",
++  "urbackup",
++  "vikunja",
++  "wallos",
++  "watchtower",
++  "wgeasy",
++  "whatsupdocker",
++  "xteve",
++  "yourspotify",
++  "zabbix",
++];
++
++export function buildGenericServiceWidget({ type, url, key, username, password, fields, extraYaml }) {
++  const widgetType = String(type || "").trim();
++  if (!widgetType) {
++    return { error: "Widget type is required." };
++  }
++  const widget = { type: widgetType };
++  if (typeof url === "string" && url.trim()) widget.url = url.trim();
++  if (typeof key === "string" && key.trim()) widget.key = key.trim();
++  if (typeof username === "string" && username.trim()) widget.username = username.trim();
++  if (typeof password === "string" && password.trim()) widget.password = password.trim();
++  if (typeof fields === "string" && fields.trim()) {
++    const parsedFields = fields
++      .split(",")
++      .map((s) => s.trim())
++      .filter(Boolean);
++    if (parsedFields.length > 0) widget.fields = parsedFields;
++  }
++  if (typeof extraYaml === "string" && extraYaml.trim()) {
++    try {
++      const extra = yaml.load(extraYaml);
++      if (extra && typeof extra === "object" && !Array.isArray(extra)) {
++        Object.assign(widget, extra);
++      } else {
++        return { error: "Extra widget YAML must be a key: value mapping." };
++      }
++    } catch (err) {
++      return { error: `Invalid extra widget YAML: ${err?.reason || err?.message || "parse error"}` };
++    }
++  }
++  return { ok: true, widget };
++}
++
++export const INFO_WIDGET_PRESETS = [
++  {
++    type: "resources",
++    label: { en: "System Resources (CPU/RAM/Disk/Uptime)", "zh-Hans": "主机资源（CPU/内存/磁盘/运行时长）" },
++    defaultOptions: { cpu: true, memory: true, disk: "/", uptime: true },
++  },
++  {
++    type: "openmeteo",
++    label: { en: "Open-Meteo Weather (Free, No Key)", "zh-Hans": "Open-Meteo 实时天气（免密钥）" },
++    defaultOptions: { label: "Beijing", latitude: 39.9042, longitude: 116.4074, units: "metric", cache: 15 },
++  },
++  {
++    type: "datetime",
++    label: { en: "Date & Time", "zh-Hans": "日期与时钟" },
++    defaultOptions: { text_size: "lg", format: { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } },
++  },
++  {
++    type: "search",
++    label: { en: "Search Bar", "zh-Hans": "多引擎搜索栏" },
++    defaultOptions: { provider: ["bing", "baidu", "duckduckgo", "google"], target: "_blank", showSearchSuggestions: true },
++  },
++  {
++    type: "greeting",
++    label: { en: "Greeting Banner", "zh-Hans": "欢迎标语" },
++    defaultOptions: { text_size: "xl", text: "Welcome back" },
++  },
++  {
++    type: "logo",
++    label: { en: "Custom Logo", "zh-Hans": "自定义 Logo" },
++    defaultOptions: { icon: "/icons/homepage.svg" },
++  },
++  {
++    type: "stocks",
++    label: { en: "Stocks Ticker", "zh-Hans": "股票行情条" },
++    defaultOptions: { watchlist: ["AAPL", "MSFT", "NVDA"] },
++  },
++  {
++    type: "customapi",
++    label: { en: "Custom API Metric", "zh-Hans": "自定义 API 顶栏指标" },
++    defaultOptions: {
++      url: "https://registry.npmmirror.com/",
++      refreshInterval: 60000,
++      mappings: [{ field: "doc_count", label: "npm Pkgs", format: "number" }],
++    },
++  },
++  {
++    type: "glances",
++    label: { en: "Glances Remote Host", "zh-Hans": "Glances 远程主机监控" },
++    defaultOptions: { url: "http://127.0.0.1:61208", cpu: true, mem: true, version: 4 },
++  },
++  {
++    type: "kubernetes",
++    label: { en: "Kubernetes Cluster", "zh-Hans": "Kubernetes 集群概览" },
++    defaultOptions: { cluster: { show: true, cpu: true, memory: true }, nodes: { show: true } },
++  },
++];
 diff --git a/src/components/toggles/theme.jsx b/src/components/toggles/theme.jsx
 index ed09c43..5d15450 100644
 --- a/src/components/toggles/theme.jsx
@@ -2903,32 +5067,206 @@ index 0000000..e5a9603
 +}
 +
 +export default withAllowedHost(handler);
-diff --git a/src/pages/api/dopame/open.js b/src/pages/api/dopame/open.js
+diff --git a/src/pages/api/dopame/launch.js b/src/pages/api/dopame/launch.js
 new file mode 100644
-index 0000000..1972ddc
+index 0000000..d10873b
 --- /dev/null
-+++ b/src/pages/api/dopame/open.js
-@@ -0,0 +1,90 @@
++++ b/src/pages/api/dopame/launch.js
+@@ -0,0 +1,145 @@
 +import { spawn } from "child_process";
++import { existsSync, readFileSync } from "fs";
++import { join } from "path";
 +
 +import { withAllowedHost } from "utils/auth";
++import { CONF_DIR, substituteEnvironmentVars } from "utils/config/config";
++import { loadYaml } from "utils/config/yaml";
 +
-+function parseSafeHttpUrl(rawUrl) {
-+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
++function decodeExecTarget(rawTarget) {
++  if (typeof rawTarget !== "string") return null;
++  const trimmed = rawTarget.trim();
++  if (!trimmed.toLowerCase().startsWith("dopame-exec://") || /[\u0000-\u001F\u007F]/.test(trimmed)) {
 +    return null;
 +  }
 +  try {
-+    const parsed = new URL(rawUrl.trim());
-+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-+      return null;
++    const parsed = new URL(trimmed);
++    if (parsed.protocol !== "dopame-exec:") return null;
++    const queryCmd = parsed.searchParams.get("cmd");
++    let command = "";
++    if (queryCmd && queryCmd.trim()) {
++      command = queryCmd.trim();
++    } else {
++      const hostPath = decodeURIComponent(
++        `${parsed.hostname || ""}${parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : ""}`,
++      ).trim();
++      if (hostPath && hostPath !== "run") {
++        command = hostPath;
++      }
 +    }
-+    return parsed.toString();
++    if (!command || /[\u0000-\u001F\u007F]/.test(command)) return null;
++    const args = parsed.searchParams
++      .getAll("arg")
++      .filter((a) => typeof a === "string" && a.length > 0 && !/[\u0000-\u001F\u007F]/.test(a));
++    return { target: trimmed, command, args };
 +  } catch {
 +    return null;
 +  }
 +}
 +
-+function openWithHostBrowser(url) {
++function collectConfiguredHrefs(node, results) {
++  if (!node) return;
++  if (Array.isArray(node)) {
++    for (const item of node) {
++      collectConfiguredHrefs(item, results);
++    }
++    return;
++  }
++  if (typeof node === "object") {
++    if (typeof node.href === "string" && node.href.trim()) {
++      results.add(node.href.trim());
++    }
++    for (const value of Object.values(node)) {
++      collectConfiguredHrefs(value, results);
++    }
++  }
++}
++
++function isTargetConfiguredInYaml(target) {
++  const configured = new Set();
++  for (const filename of ["services.yaml", "bookmarks.yaml"]) {
++    const filePath = join(/* turbopackIgnore: true */ CONF_DIR, filename);
++    if (!existsSync(/* turbopackIgnore: true */ filePath)) continue;
++    try {
++      const raw = readFileSync(/* turbopackIgnore: true */ filePath, "utf8");
++      const parsed = loadYaml(substituteEnvironmentVars(raw));
++      collectConfiguredHrefs(parsed, configured);
++    } catch {
++      // ignore malformed YAML during lookup
++    }
++  }
++  return configured.has(target);
++}
++
++function spawnDetached(command, args) {
++  return new Promise((resolve, reject) => {
++    let execCommand = command;
++    let execArgs = args;
++
++    if (process.platform === "win32" && command.toLowerCase().endsWith(".lnk")) {
++      execCommand = "rundll32.exe";
++      execArgs = ["shell32.dll,ShellExec_RunDLL", command];
++    }
++
++    const child = spawn(/* turbopackIgnore: true */ execCommand, execArgs, {
++      detached: true,
++      stdio: "ignore",
++      shell: false,
++      windowsHide: true,
++    });
++
++    let settled = false;
++    child.once("error", (err) => {
++      if (settled) return;
++      settled = true;
++      reject(err);
++    });
++
++    child.once("spawn", () => {
++      if (settled) return;
++      settled = true;
++      child.unref();
++      resolve({ command: execCommand, args: execArgs });
++    });
++  });
++}
++
++async function handler(req, res) {
++  if (req.method !== "POST") {
++    res.setHeader("Allow", ["POST"]);
++    return res.status(405).json({ ok: false, error: "Method Not Allowed" });
++  }
++
++  const decoded = decodeExecTarget(req.body?.target);
++  if (!decoded) {
++    return res.status(400).json({
++      ok: false,
++      error: "target must be a valid dopame-exec:// URI",
++    });
++  }
++
++  if (!isTargetConfiguredInYaml(decoded.target)) {
++    return res.status(403).json({
++      ok: false,
++      error: "Launch target is not saved in services.yaml or bookmarks.yaml",
++    });
++  }
++
++  try {
++    const launched = await spawnDetached(decoded.command, decoded.args);
++    return res.status(200).json({
++      ok: true,
++      target: decoded.target,
++      command: launched.command,
++      args: launched.args,
++      method: "host-launch",
++    });
++  } catch (error) {
++    return res.status(500).json({
++      ok: false,
++      error: error?.message || "Failed to launch local application",
++    });
++  }
++}
++
++export default withAllowedHost(handler);
+diff --git a/src/pages/api/dopame/open.js b/src/pages/api/dopame/open.js
+new file mode 100644
+index 0000000..1d6260c
+--- /dev/null
++++ b/src/pages/api/dopame/open.js
+@@ -0,0 +1,113 @@
++import { spawn } from "child_process";
++
++import { withAllowedHost } from "utils/auth";
++
++const ALLOWED_PROTOCOLS = new Set([
++  "http:",
++  "https:",
++  "vscode:",
++  "cursor:",
++  "obsidian:",
++  "notion:",
++  "steam:",
++  "weixin:",
++  "wechat:",
++  "feishu:",
++  "lark:",
++  "dingtalk:",
++  "slack:",
++  "discord:",
++  "tg:",
++  "mailto:",
++]);
++
++function parseSafeOpenUrl(rawUrl) {
++  if (typeof rawUrl !== "string") {
++    return null;
++  }
++  const trimmed = rawUrl.trim();
++  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) {
++    return null;
++  }
++  try {
++    const parsed = new URL(trimmed);
++    if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) {
++      return null;
++    }
++    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : trimmed;
++  } catch {
++    return null;
++  }
++}
++
++function openWithHostHandler(url) {
 +  return new Promise((resolve, reject) => {
 +    let command;
 +    let args;
@@ -2974,16 +5312,16 @@ index 0000000..1972ddc
 +    return res.status(405).json({ ok: false, error: "Method Not Allowed" });
 +  }
 +
-+  const safeUrl = parseSafeHttpUrl(req.body?.url);
++  const safeUrl = parseSafeOpenUrl(req.body?.url);
 +  if (!safeUrl) {
 +    return res.status(400).json({
 +      ok: false,
-+      error: "url must be a valid http:// or https:// URL",
++      error: "url must use http://, https://, or an allowlisted desktop application protocol",
 +    });
 +  }
 +
 +  try {
-+    const { command } = await openWithHostBrowser(safeUrl);
++    const { command } = await openWithHostHandler(safeUrl);
 +    return res.status(200).json({
 +      ok: true,
 +      url: safeUrl,
@@ -2993,7 +5331,7 @@ index 0000000..1972ddc
 +  } catch (error) {
 +    return res.status(500).json({
 +      ok: false,
-+      error: error?.message || "Failed to launch host default browser",
++      error: error?.message || "Failed to open target with host handler",
 +    });
 +  }
 +}

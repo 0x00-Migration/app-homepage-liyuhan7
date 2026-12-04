@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs><linearGradient id="dk-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#0284C7"/></linearGradient></defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#dk-bg)"/>
+  <rect x="18" y="27" width="6" height="6" rx="1.2" fill="#FFFFFF"/>
+  <rect x="26" y="27" width="6" height="6" rx="1.2" fill="#FFFFFF"/>
+  <rect x="34" y="27" width="6" height="6" rx="1.2" fill="#FFFFFF"/>
+  <rect x="26" y="19" width="6" height="6" rx="1.2" fill="#E0F2FE"/>
+  <rect x="34" y="19" width="6" height="6" rx="1.2" fill="#E0F2FE"/>
+  <path d="M14 35H46C48 35 50 33.5 51 31.5C52 33 52 36 50 38C47 43 40 46 31 46C20 46 14 41.5 14 35Z" fill="#FFFFFF"/>
+</svg>

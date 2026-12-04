@@ -118,7 +118,7 @@ function relativeDate(date, formatter) {
 module.exports = {
   i18n: {
     defaultLocale: "en",
-    locales: ["en"],
+    locales: ["en", "zh-Hans"],
   },
   serializeConfig: false,
   // see https://github.com/i18next/i18next/issues/2227

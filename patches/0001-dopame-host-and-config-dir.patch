@@ -1,8 +1,21 @@
+diff --git a/next-i18next.config.js b/next-i18next.config.js
+index 6f0f7d9..05898ac 100644
+--- a/next-i18next.config.js
++++ b/next-i18next.config.js
+@@ -118,7 +118,7 @@ function relativeDate(date, formatter) {
+ module.exports = {
+   i18n: {
+     defaultLocale: "en",
+-    locales: ["en"],
++    locales: ["en", "zh-Hans"],
+   },
+   serializeConfig: false,
+   // see https://github.com/i18next/i18next/issues/2227
 diff --git a/next.config.js b/next.config.js
-index dcd133b..80acba2 100644
+index dcd133b..05e2005 100644
 --- a/next.config.js
 +++ b/next.config.js
-@@ -4,9 +4,9 @@ const { i18n } = require("./next-i18next.config");
+@@ -4,9 +4,14 @@ const { i18n } = require("./next-i18next.config");
  const nextConfig = {
    reactStrictMode: true,
    output: "standalone",
@@ -10,7 +23,12 @@ index dcd133b..80acba2 100644
 +  // for serverSideTranslations and Dopame standalone skeleton files
    outputFileTracingIncludes: {
 -    "/**": ["./next-i18next.config.js"],
-+    "/**": ["./next-i18next.config.js", "./src/skeleton/**"],
++    "/**": [
++      "./next-i18next.config.js",
++      "./src/skeleton/**",
++      "./public/locales/en/**",
++      "./public/locales/zh-Hans/**",
++    ],
    },
    images: {
      remotePatterns: [

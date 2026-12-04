@@ -7,8 +7,11 @@
   "framework": "next",
   "size": [1280, 800],
   "capabilities": {
-    "openFiles": true
+    "openFiles": true,
+    "open": true,
+    "launch": true
   },
+  "optional": ["launch"],
   "actions": [
     {
       "name": "list_services",
@@ -221,6 +224,11 @@
             "type": "string",
             "description": "Browser and app title."
           },
+          "language": {
+            "type": "string",
+            "enum": ["en", "zh-Hans"],
+            "description": "Interface language (en or zh-Hans)."
+          },
           "headerStyle": {
             "type": "string",
             "enum": ["boxedWidgets", "boxed", "underlined", "clean"],
@@ -254,6 +262,36 @@
             "description": "Whether to hide the Homepage version footer."
           }
         },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "destructive": false
+      }
+    },
+    {
+      "name": "list_installed_apps",
+      "description": "List installed Dopame OS apps available from acde:apps.list() so they can be launched or pinned to the dashboard.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": true
+      }
+    },
+    {
+      "name": "launch_app",
+      "description": "Launch an installed Dopame OS app (dopame-app://<appId>), a configured local executable (dopame-exec://...), or an allowlisted desktop URI protocol (e.g. vscode://, obsidian://).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "App target URI (dopame-app://<id>, dopame-exec://..., or allowlisted desktop protocol URI) or bare Dopame app ID."
+          }
+        },
+        "required": ["target"],
         "additionalProperties": false
       },
       "annotations": {

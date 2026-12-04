@@ -6,7 +6,12 @@ const nextConfig = {
   output: "standalone",
   // for serverSideTranslations and Dopame standalone skeleton files
   outputFileTracingIncludes: {
-    "/**": ["./next-i18next.config.js", "./src/skeleton/**"],
+    "/**": [
+      "./next-i18next.config.js",
+      "./src/skeleton/**",
+      "./public/locales/en/**",
+      "./public/locales/zh-Hans/**",
+    ],
   },
   images: {
     remotePatterns: [

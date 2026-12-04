@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs><linearGradient id="qb-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#60A5FA"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient></defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#qb-bg)"/>
+  <circle cx="25" cy="31" r="7" stroke="#FFFFFF" stroke-width="3.4"/>
+  <path d="M32 24V46" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round"/>
+  <circle cx="40" cy="33" r="7" stroke="#DBEAFE" stroke-width="3.4"/>
+  <path d="M33 18V40" stroke="#DBEAFE" stroke-width="3.4" stroke-linecap="round"/>
+</svg>
