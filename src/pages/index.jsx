@@ -177,9 +177,22 @@ function Home({ initialSettings }) {
   const { data: bookmarks } = useSWR("/api/bookmarks");
   const { data: widgets } = useSWR("/api/widgets");
 
-  const servicesAndBookmarks = [...bookmarks.map((bg) => bg.bookmarks).flat(), ...getAllServices(services)].filter(
-    (i) => i?.href,
-  );
+  const servicesAndBookmarks = [
+    ...bookmarks.map((bg) => bg.bookmarks).flat(),
+    ...getAllServices(services),
+    {
+      name: "Edit Config / 配置中心",
+      description: "Open Dopame visual configuration center · 打开可视化配置中心",
+      href: "dopame-cmd://config",
+      type: "custom",
+    },
+    {
+      name: "Switch Language / 切换语言 (EN ↔ 中文)",
+      description: "Toggle English and Simplified Chinese · 一键切换中英文界面",
+      href: "dopame-cmd://toggle-language",
+      type: "custom",
+    },
+  ].filter((i) => i?.href);
 
   useEffect(() => {
     const language = normalizeLanguage(settings.language);

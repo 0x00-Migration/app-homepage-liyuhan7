@@ -12,15 +12,15 @@ index 6f0f7d9..05898ac 100644
    serializeConfig: false,
    // see https://github.com/i18next/i18next/issues/2227
 diff --git a/next.config.js b/next.config.js
-index dcd133b..05e2005 100644
+index dcd133b..cf8d74f 100644
 --- a/next.config.js
 +++ b/next.config.js
-@@ -4,9 +4,14 @@ const { i18n } = require("./next-i18next.config");
+@@ -4,9 +4,19 @@ const { i18n } = require("./next-i18next.config");
  const nextConfig = {
    reactStrictMode: true,
    output: "standalone",
 -  // for serverSideTranslations
-+  // for serverSideTranslations and Dopame standalone skeleton files
++  // for serverSideTranslations, Dopame standalone skeleton files, and Bun export targets
    outputFileTracingIncludes: {
 -    "/**": ["./next-i18next.config.js"],
 +    "/**": [
@@ -28,12 +28,17 @@ index dcd133b..05e2005 100644
 +      "./src/skeleton/**",
 +      "./public/locales/en/**",
 +      "./public/locales/zh-Hans/**",
++      "./node_modules/jose/dist/browser/**",
++      "./node_modules/@panva/hkdf/dist/web/**",
++      "./node_modules/react-dom/server.bun.js",
++      "./node_modules/react-dom/cjs/react-dom-server.bun.*",
++      "./node_modules/react-dom/cjs/react-dom-server-legacy.browser.*",
 +    ],
    },
    images: {
      remotePatterns: [
 diff --git a/package.json b/package.json
-index fa121e0..408ea85 100644
+index fa121e0..8083194 100644
 --- a/package.json
 +++ b/package.json
 @@ -3,7 +3,6 @@
@@ -60,7 +65,7 @@ index fa121e0..408ea85 100644
      "xml-js": "^1.6.11"
    },
    "devDependencies": {
-+    "@acde/api": "https://pkgs.dopame.ai/acdev/0.1.3/acde-api-0.1.3.tar.gz",
++    "@acde/api": "file:./.acde-sdk",
      "@tailwindcss/forms": "^0.5.11",
      "@tailwindcss/postcss": "^4.3.3",
      "@testing-library/jest-dom": "^8.0.0",
@@ -108,13 +113,13 @@ index 92e8fb4..71f106f 100644
 -import { join } from "path";
 +import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 +import { dirname, join } from "path";
- 
+
  import cache from "memory-cache";
- 
+
 @@ -9,9 +9,347 @@ const cacheKey = "homepageEnvironmentVariables";
  const homepageVarPrefix = "HOMEPAGE_VAR_";
  const homepageFilePrefix = "HOMEPAGE_FILE_";
- 
+
 +const DEFAULT_SKELETON_CONTENTS = {
 +  "services.yaml": `---
 +- Live Services:
@@ -457,13 +462,13 @@ index 92e8fb4..71f106f 100644
 +  invalidateEnvCache();
 +  return readFileSync(/* turbopackIgnore: true */ targetPath, "utf8");
 +}
- 
+
  export default function checkAndCopyConfig(config) {
    // Ensure config directory exists
 @@ -26,12 +364,18 @@ export default function checkAndCopyConfig(config) {
- 
+
    const configYaml = join(CONF_DIR, config);
- 
+
 -  // If the config file doesn't exist, try to copy the skeleton
 +  // If the config file doesn't exist, try to copy the skeleton or fall back to built-in defaults
    if (!existsSync(configYaml)) {
@@ -486,7 +491,7 @@ index 92e8fb4..71f106f 100644
 @@ -42,6 +386,10 @@ export default function checkAndCopyConfig(config) {
      return true;
    }
- 
+
 +  if (!config.endsWith(".yaml") && !config.endsWith(".yml")) {
 +    return true;
 +  }
@@ -552,20 +557,20 @@ index 5bea7e5..322a5a2 100644
  import net from "node:net";
 +import tls from "node:tls";
  import { createUnzip, constants as zlibConstants } from "node:zlib";
- 
+
  import { http, https } from "follow-redirects";
 @@ -8,6 +11,7 @@ import cache from "memory-cache";
  import { sanitizeErrorURL } from "./api-helpers";
  import { addCookieToJar, setCookieHeader } from "./cookie-jar";
- 
+
 +import { getDotEnvVars } from "utils/config/config";
  import createLogger from "utils/logger";
- 
+
  const logger = createLogger("httpProxy");
 @@ -62,6 +66,14 @@ function handleRequest(requestor, url, params) {
        });
      });
- 
+
 +    if (params?.timeout > 0) {
 +      request.setTimeout(params.timeout, () => {
 +        const timeoutErr = new Error(`Request timed out after ${params.timeout}ms`);
@@ -580,15 +585,15 @@ index 5bea7e5..322a5a2 100644
 @@ -82,7 +94,7 @@ export function httpRequest(url, params) {
    return handleRequest(http, url, params);
  }
- 
+
 -export async function cachedRequest(url, duration = 5, ua = "homepage") {
 +export async function cachedRequest(url, duration = 5, ua = "homepage", extraOptions = {}) {
    const cached = cache.get(url);
- 
+
    if (cached) {
 @@ -90,12 +102,14 @@ export async function cachedRequest(url, duration = 5, ua = "homepage") {
    }
- 
+
    const options = {
 +    ...extraOptions,
      headers: {
@@ -612,11 +617,11 @@ index 5bea7e5..322a5a2 100644
 +  }
    return data;
  }
- 
+
 @@ -227,13 +243,112 @@ function homepageDNSLookupFn() {
  const homepageLookup = homepageDNSLookupFn();
  const agentCache = new Map();
- 
+
 -function getAgent(protocol, disableIpv6) {
 -  const cacheKey = `${protocol}:${disableIpv6 ? "ipv4" : "auto"}`;
 +class HttpsConnectProxyAgent extends nodeHttps.Agent {
@@ -718,7 +723,7 @@ index 5bea7e5..322a5a2 100644
    if (cachedAgent) {
      return cachedAgent;
    }
- 
+
 +  if (proxyUrl && protocol === "https:") {
 +    const proxyAgent = new HttpsConnectProxyAgent(proxyUrl);
 +    agentCache.set(cacheKey, proxyAgent);
@@ -759,7 +764,7 @@ index 5bea7e5..322a5a2 100644
      });
 -  }
 +  };
- 
+
    try {
 -    const [status, contentType, data, responseHeaders] = await request;
 -    return [status, contentType, data, responseHeaders, params];
@@ -807,7 +812,7 @@ index fe9b6ae..cf679d2 100644
 @@ -8,6 +8,14 @@ import { SettingsContext } from "utils/contexts/settings";
  import Agenda from "./agenda";
  import Monthly from "./monthly";
- 
+
 +const integrationLoaders = {
 +  ical: () => import("./integrations/ical.jsx"),
 +  lidarr: () => import("./integrations/lidarr.jsx"),

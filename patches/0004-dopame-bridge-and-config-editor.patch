@@ -1,9 +1,9 @@
 diff --git a/src/components/dopame/DopameBridge.jsx b/src/components/dopame/DopameBridge.jsx
 new file mode 100644
-index 0000000..bb0a851
+index 0000000..293566d
 --- /dev/null
 +++ b/src/components/dopame/DopameBridge.jsx
-@@ -0,0 +1,1595 @@
+@@ -0,0 +1,1614 @@
 +import { useTranslation } from "next-i18next/pages";
 +import { useCallback, useEffect, useRef, useState } from "react";
 +import { useSWRConfig } from "swr";
@@ -480,6 +480,17 @@ index 0000000..bb0a851
 +    }
 +  }, [i18n, lang, refreshDashboardCaches, showToast, switchingLang, t]);
 +
++  useEffect(() => {
++    const onOpenConfig = () => handleOpenEditor();
++    const onToggleLanguage = () => handleToggleLanguage();
++    window.addEventListener("dopame:open-config", onOpenConfig);
++    window.addEventListener("dopame:toggle-language", onToggleLanguage);
++    return () => {
++      window.removeEventListener("dopame:open-config", onOpenConfig);
++      window.removeEventListener("dopame:toggle-language", onToggleLanguage);
++    };
++  }, [handleOpenEditor, handleToggleLanguage]);
++
 +  const handleSaveConfig = useCallback(async () => {
 +    const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
 +    const targetContent = activeModalTab === "env" ? envContent : editorContent;
@@ -702,6 +713,14 @@ index 0000000..bb0a851
 +    if (origWindowOpen) {
 +      window.open = (url, target, features) => {
 +        const raw = typeof url === "string" ? url : url?.toString?.();
++        if (raw === "dopame-cmd://config") {
++          window.dispatchEvent(new CustomEvent("dopame:open-config"));
++          return null;
++        }
++        if (raw === "dopame-cmd://toggle-language") {
++          window.dispatchEvent(new CustomEvent("dopame:toggle-language"));
++          return null;
++        }
 +        const classified = classifyInterceptableTarget(raw);
 +        if (classified) {
 +          launchTarget(classified.raw);
@@ -4184,7 +4203,7 @@ index 0000000..f806308
 +}
 diff --git a/src/components/dopame/i18n.js b/src/components/dopame/i18n.js
 new file mode 100644
-index 0000000..77603ce
+index 0000000..814f8e8
 --- /dev/null
 +++ b/src/components/dopame/i18n.js
 @@ -0,0 +1,398 @@
@@ -4230,7 +4249,7 @@ index 0000000..77603ce
 +    iconPlaceholder: "/icons/homepage.svg or jellyfin.svg",
 +    description: "Description",
 +    descriptionPlaceholder: "Short service summary",
-+    widgetModeCurated: "Curated Presets (30+)",
++    widgetModeCurated: "Curated Presets (40)",
 +    widgetModeAll: "All Upstream Widgets ({{count}})",
 +    widgetCategory: "Widget Category",
 +    widgetPreset: "Widget Preset",
@@ -4412,7 +4431,7 @@ index 0000000..77603ce
 +    iconPlaceholder: "/icons/homepage.svg 或 jellyfin.svg",
 +    description: "简介描述",
 +    descriptionPlaceholder: "简短的服务说明",
-+    widgetModeCurated: "精选预设 (30+)",
++    widgetModeCurated: "精选预设 (40)",
 +    widgetModeAll: "全量上游组件 ({{count}})",
 +    widgetCategory: "组件分类",
 +    widgetPreset: "组件预设",
@@ -5383,7 +5402,7 @@ index ed09c43..5d15450 100644
 +++ b/src/components/toggles/theme.jsx
 @@ -10,20 +10,22 @@ export default function ThemeToggle() {
    }
- 
+
    return (
 -    <div id="theme" className="rounded-full flex self-end">
 -      <MdLightMode className="text-theme-800 dark:text-theme-200 w-5 h-5 m-1.5" />
@@ -5430,9 +5449,9 @@ index de72216..d8431b7 100644
  import "styles/globals.css";
  import "styles/manrope.css";
 @@ -13,6 +14,10 @@ import { ThemeProvider } from "utils/contexts/theme";
- 
+
  import nextI18nextConfig from "../../next-i18next.config";
- 
+
 +const DopameBridge = dynamic(() => import("components/dopame/DopameBridge"), {
 +  ssr: false,
 +});
@@ -5458,80 +5477,6 @@ index de72216..d8431b7 100644
                </TabProvider>
              </SettingsProvider>
            </ThemeProvider>
-diff --git a/src/pages/api/dopame/assets/[...path].js b/src/pages/api/dopame/assets/[...path].js
-new file mode 100644
-index 0000000..3ce0d2f
---- /dev/null
-+++ b/src/pages/api/dopame/assets/[...path].js
-@@ -0,0 +1,68 @@
-+import { existsSync, readFileSync } from "fs";
-+import { extname, resolve, sep } from "path";
-+
-+import { withAllowedHost } from "utils/auth";
-+import { ASSETS_DIR } from "utils/config/config";
-+
-+const ALLOWED_CATEGORIES = new Set(["icons", "images"]);
-+const SAFE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
-+const MIME_TYPES = {
-+  ".png": "image/png",
-+  ".jpg": "image/jpeg",
-+  ".jpeg": "image/jpeg",
-+  ".webp": "image/webp",
-+  ".gif": "image/gif",
-+  ".svg": "image/svg+xml",
-+  ".ico": "image/x-icon",
-+};
-+
-+async function handler(req, res) {
-+  if (req.method !== "GET" && req.method !== "HEAD") {
-+    res.setHeader("Allow", ["GET", "HEAD"]);
-+    return res.status(405).end("Method Not Allowed");
-+  }
-+
-+  const segments = Array.isArray(req.query.path) ? req.query.path : [];
-+  if (segments.length !== 2) {
-+    return res.status(404).end("Not Found");
-+  }
-+
-+  const [category, name] = segments;
-+  if (!ALLOWED_CATEGORIES.has(category) || !SAFE_NAME_RE.test(name) || name.includes("..")) {
-+    return res.status(400).end("Invalid asset path");
-+  }
-+
-+  const ext = extname(name).toLowerCase();
-+  const mimeType = MIME_TYPES[ext];
-+  if (!mimeType) {
-+    return res.status(415).end("Unsupported asset type");
-+  }
-+
-+  const categoryDir = resolve(/* turbopackIgnore: true */ ASSETS_DIR, category);
-+  const filePath = resolve(/* turbopackIgnore: true */ categoryDir, name);
-+  if (!filePath.startsWith(`${categoryDir}${sep}`)) {
-+    return res.status(400).end("Invalid asset path");
-+  }
-+
-+  if (!existsSync(/* turbopackIgnore: true */ filePath)) {
-+    return res.status(404).end("Not Found");
-+  }
-+
-+  try {
-+    const content = readFileSync(/* turbopackIgnore: true */ filePath);
-+    res.setHeader("Content-Type", mimeType);
-+    res.setHeader("X-Content-Type-Options", "nosniff");
-+    res.setHeader("Cache-Control", "public, max-age=3600");
-+    if (ext === ".svg") {
-+      res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
-+    }
-+    if (req.method === "HEAD") {
-+      return res.status(200).end();
-+    }
-+    return res.status(200).send(content);
-+  } catch (error) {
-+    return res.status(500).end(error?.message || "Failed to read asset");
-+  }
-+}
-+
-+export default withAllowedHost(handler);
 diff --git a/src/pages/api/dopame/assets/index.js b/src/pages/api/dopame/assets/index.js
 new file mode 100644
 index 0000000..1e0766a
@@ -6990,12 +6935,38 @@ index 0000000..1d6260c
 +
 +export default withAllowedHost(handler);
 diff --git a/src/pages/index.jsx b/src/pages/index.jsx
-index 81c5abf..de581b5 100644
+index 81c5abf..97551f0 100644
 --- a/src/pages/index.jsx
 +++ b/src/pages/index.jsx
-@@ -205,6 +205,21 @@ function Home({ initialSettings }) {
+@@ -177,9 +177,22 @@ function Home({ initialSettings }) {
+   const { data: bookmarks } = useSWR("/api/bookmarks");
+   const { data: widgets } = useSWR("/api/widgets");
+
+-  const servicesAndBookmarks = [...bookmarks.map((bg) => bg.bookmarks).flat(), ...getAllServices(services)].filter(
+-    (i) => i?.href,
+-  );
++  const servicesAndBookmarks = [
++    ...bookmarks.map((bg) => bg.bookmarks).flat(),
++    ...getAllServices(services),
++    {
++      name: "Edit Config / 配置中心",
++      description: "Open Dopame visual configuration center · 打开可视化配置中心",
++      href: "dopame-cmd://config",
++      type: "custom",
++    },
++    {
++      name: "Switch Language / 切换语言 (EN ↔ 中文)",
++      description: "Toggle English and Simplified Chinese · 一键切换中英文界面",
++      href: "dopame-cmd://toggle-language",
++      type: "custom",
++    },
++  ].filter((i) => i?.href);
+
+   useEffect(() => {
+     const language = normalizeLanguage(settings.language);
+@@ -205,6 +218,21 @@ function Home({ initialSettings }) {
      if (quicklaunchDisabled) return undefined;
- 
+
      function handleKeyDown(e) {
 +      if (document.querySelector('[data-dopame-modal="true"]')) {
 +        return;
@@ -7015,10 +6986,10 @@ index 81c5abf..de581b5 100644
        if (e.target.tagName === "BODY" || e.target.id === "inner_wrapper") {
          if (
            (e.key.length === 1 &&
-@@ -229,12 +244,26 @@ function Home({ initialSettings }) {
+@@ -229,12 +257,26 @@ function Home({ initialSettings }) {
        }
      }
- 
+
 +    function handleQuickLaunchToggle() {
 +      if (document.querySelector('[data-dopame-modal="true"]')) {
 +        return;
@@ -7033,29 +7004,29 @@ index 81c5abf..de581b5 100644
 +
      document.addEventListener("keydown", handleKeyDown);
 +    window.addEventListener("dopame:quicklaunch", handleQuickLaunchToggle);
- 
+
      return function cleanup() {
        document.removeEventListener("keydown", handleKeyDown);
 +      window.removeEventListener("dopame:quicklaunch", handleQuickLaunchToggle);
      };
 -  });
 +  }, [quicklaunchDisabled]);
- 
+
    const tabs = useMemo(
      () => [
-@@ -252,7 +281,7 @@ function Home({ initialSettings }) {
+@@ -252,7 +294,7 @@ function Home({ initialSettings }) {
        const initialTab = asPath.substring(asPath.indexOf("#") + 1);
        setActiveTab(initialTab === "/" ? slugifyAndEncode(tabs["0"]) : initialTab);
      }
 -  });
 +  }, [activeTab, asPath, setActiveTab, tabs]);
- 
+
    const servicesAndBookmarksGroups = useMemo(() => {
      const tabGroupFilter = (g) => g && [activeTab, ""].includes(slugifyAndEncode(settings.layout?.[g.name]?.tab));
-@@ -529,6 +558,27 @@ export default function Wrapper({ initialSettings, fallback }) {
+@@ -529,6 +571,27 @@ export default function Wrapper({ initialSettings, fallback }) {
      body.style.backgroundAttachment = "";
    }, [backgroundImage, opacity, theme, color, initialSettings.color, initialSettings.font]);
- 
+
 +  const bgFilters = [];
 +  if (backgroundBlur) {
 +    const blurMap = {
@@ -7080,7 +7051,7 @@ index 81c5abf..de581b5 100644
    return (
      <>
        {backgroundImage && (
-@@ -537,21 +587,13 @@ export default function Wrapper({ initialSettings, fallback }) {
+@@ -537,21 +600,13 @@ export default function Wrapper({ initialSettings, fallback }) {
            aria-hidden="true"
            style={{
              backgroundImage: `linear-gradient(rgb(var(--bg-color) / ${opacity}), rgb(var(--bg-color) / ${opacity})), url('${backgroundImage}')`,

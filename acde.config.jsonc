@@ -216,7 +216,7 @@
     },
     {
       "name": "update_settings",
-      "description": "Update dashboard appearance and behavior settings in settings.yaml (title, headerStyle, cardBlur, blockStyle, theme, color, backgroundImage, hideVersion).",
+      "description": "Update dashboard appearance and behavior settings in settings.yaml (title, language, headerStyle, cardBlur, blockStyle, theme, color, backgroundImage, hideVersion).",
       "inputSchema": {
         "type": "object",
         "properties": {

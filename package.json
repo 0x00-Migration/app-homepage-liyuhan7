@@ -51,7 +51,7 @@
     "xml-js": "^1.6.11"
   },
   "devDependencies": {
-    "@acde/api": "https://pkgs.dopame.ai/acdev/0.1.3/acde-api-0.1.3.tar.gz",
+    "@acde/api": "file:./.acde-sdk",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/postcss": "^4.3.3",
     "@testing-library/jest-dom": "^8.0.0",

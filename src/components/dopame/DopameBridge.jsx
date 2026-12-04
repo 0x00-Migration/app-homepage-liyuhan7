@@ -474,6 +474,17 @@ export default function DopameBridge() {
     }
   }, [i18n, lang, refreshDashboardCaches, showToast, switchingLang, t]);
 
+  useEffect(() => {
+    const onOpenConfig = () => handleOpenEditor();
+    const onToggleLanguage = () => handleToggleLanguage();
+    window.addEventListener("dopame:open-config", onOpenConfig);
+    window.addEventListener("dopame:toggle-language", onToggleLanguage);
+    return () => {
+      window.removeEventListener("dopame:open-config", onOpenConfig);
+      window.removeEventListener("dopame:toggle-language", onToggleLanguage);
+    };
+  }, [handleOpenEditor, handleToggleLanguage]);
+
   const handleSaveConfig = useCallback(async () => {
     const targetFile = activeModalTab === "env" ? ".env" : selectedFile;
     const targetContent = activeModalTab === "env" ? envContent : editorContent;
@@ -696,6 +707,14 @@ export default function DopameBridge() {
     if (origWindowOpen) {
       window.open = (url, target, features) => {
         const raw = typeof url === "string" ? url : url?.toString?.();
+        if (raw === "dopame-cmd://config") {
+          window.dispatchEvent(new CustomEvent("dopame:open-config"));
+          return null;
+        }
+        if (raw === "dopame-cmd://toggle-language") {
+          window.dispatchEvent(new CustomEvent("dopame:toggle-language"));
+          return null;
+        }
         const classified = classifyInterceptableTarget(raw);
         if (classified) {
           launchTarget(classified.raw);
