@@ -23,3 +23,17 @@
     - npmmirror:
         - abbr: NM
           href: https://npmmirror.com/
+
+- Self-Hosted Reference:
+    - Service Widgets:
+        - abbr: SW
+          href: https://gethomepage.dev/widgets/
+    - Info Widgets:
+        - abbr: IW
+          href: https://gethomepage.dev/widgets/info/
+    - Dashboard Icons:
+        - abbr: DI
+          href: https://dashboardicons.com/
+    - Docker Hub:
+        - abbr: DH
+          href: https://hub.docker.com/

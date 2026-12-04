@@ -74,7 +74,27 @@
               label: Incidents
               format: size
 
-- Dopame & Docs:
+- Live Feeds & Schedule:
+    - Next.js Blog:
+        icon: /icons/nextjs.svg
+        href: https://nextjs.org/blog
+        description: Latest Next.js releases and engineering posts
+        widget:
+          type: feed
+          url: https://nextjs.org/feed.xml
+          maxItems: 7
+          images: false
+    - Calendar:
+        icon: /icons/calendar.svg
+        description: Monthly schedule & iCal / *arr integrations
+        widget:
+          type: calendar
+          firstDayInWeek: monday
+          view: monthly
+          maxEvents: 10
+          showTime: true
+
+- Dopame & Dev Portal:
     - 0x00 Community:
         icon: /icons/dopame-community.svg
         href: https://0x00.community/
@@ -90,17 +110,13 @@
         href: https://gethomepage.dev/
         description: Official Homepage configuration & widget reference
         siteMonitor: https://gethomepage.dev
+    - GitHub:
+        icon: /icons/github.svg
+        href: https://github.com/
+        description: Code hosting, issues, and open-source ecosystem
+        siteMonitor: https://github.com
 
-- Developer Feeds:
-    - Next.js Blog:
-        icon: /icons/nextjs.svg
-        href: https://nextjs.org/blog
-        description: Latest Next.js releases and engineering posts
-        widget:
-          type: feed
-          url: https://nextjs.org/feed.xml
-          maxItems: 5
-          images: false
+- Engineering Feeds:
     - Node.js Blog:
         icon: /icons/nodejs.svg
         href: https://nodejs.org/en/blog
@@ -108,16 +124,14 @@
         widget:
           type: feed
           url: https://nodejs.org/en/feed/blog.xml
-          maxItems: 5
+          maxItems: 6
           images: false
-
-- Schedule:
-    - Calendar:
-        icon: /icons/calendar.svg
-        description: Monthly schedule & iCal / *arr integrations
+    - Cloudflare Blog:
+        icon: /icons/cloudflare.svg
+        href: https://blog.cloudflare.com/
+        description: Edge network, security, and infrastructure deep dives
         widget:
-          type: calendar
-          firstDayInWeek: monday
-          view: monthly
-          maxEvents: 10
-          showTime: true
+          type: feed
+          url: https://blog.cloudflare.com/rss/
+          maxItems: 6
+          images: false

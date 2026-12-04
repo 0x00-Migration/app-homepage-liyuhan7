@@ -444,10 +444,10 @@ index fbdf02e..88836c6 100644
 +  return <span className="secondary-text text-theme-800 dark:text-theme-200 text-xs whitespace-nowrap">{children}</span>;
  }
 diff --git a/src/skeleton/bookmarks.yaml b/src/skeleton/bookmarks.yaml
-index 2b82ea7..cb17ea5 100644
+index 2b82ea7..f6090fb 100644
 --- a/src/skeleton/bookmarks.yaml
 +++ b/src/skeleton/bookmarks.yaml
-@@ -2,17 +2,24 @@
+@@ -2,17 +2,38 @@
  # For configuration options and examples, please see:
  # https://gethomepage.dev/configs/bookmarks
  
@@ -470,11 +470,6 @@ index 2b82ea7..cb17ea5 100644
 -    - Reddit:
 -        - abbr: RE
 -          href: https://reddit.com/
--
--- Entertainment:
--    - YouTube:
--        - abbr: YT
--          href: https://youtube.com/
 +- Tools & Search:
 +    - Bing:
 +        - abbr: BG
@@ -485,11 +480,29 @@ index 2b82ea7..cb17ea5 100644
 +    - npmmirror:
 +        - abbr: NM
 +          href: https://npmmirror.com/
+ 
+-- Entertainment:
+-    - YouTube:
+-        - abbr: YT
+-          href: https://youtube.com/
++- Self-Hosted Reference:
++    - Service Widgets:
++        - abbr: SW
++          href: https://gethomepage.dev/widgets/
++    - Info Widgets:
++        - abbr: IW
++          href: https://gethomepage.dev/widgets/info/
++    - Dashboard Icons:
++        - abbr: DI
++          href: https://dashboardicons.com/
++    - Docker Hub:
++        - abbr: DH
++          href: https://hub.docker.com/
 diff --git a/src/skeleton/services.yaml b/src/skeleton/services.yaml
-index 39b3792..1fd2ed4 100644
+index 39b3792..6f27b40 100644
 --- a/src/skeleton/services.yaml
 +++ b/src/skeleton/services.yaml
-@@ -2,17 +2,122 @@
+@@ -2,17 +2,136 @@
  # For configuration options and examples, please see:
  # https://gethomepage.dev/configs/services/
  
@@ -573,7 +586,31 @@ index 39b3792..1fd2ed4 100644
 -    - My Second Service:
 -        href: http://localhost/
 -        description: Homepage is the best
-+- Dopame & Docs:
++- Live Feeds & Schedule:
++    - Next.js Blog:
++        icon: /icons/nextjs.svg
++        href: https://nextjs.org/blog
++        description: Latest Next.js releases and engineering posts
++        widget:
++          type: feed
++          url: https://nextjs.org/feed.xml
++          maxItems: 7
++          images: false
++    - Calendar:
++        icon: /icons/calendar.svg
++        description: Monthly schedule & iCal / *arr integrations
++        widget:
++          type: calendar
++          firstDayInWeek: monday
++          view: monthly
++          maxEvents: 10
++          showTime: true
+ 
+-- My Third Group:
+-    - My Third Service:
+-        href: http://localhost/
+-        description: Homepage is 😎
++- Dopame & Dev Portal:
 +    - 0x00 Community:
 +        icon: /icons/dopame-community.svg
 +        href: https://0x00.community/
@@ -589,21 +626,13 @@ index 39b3792..1fd2ed4 100644
 +        href: https://gethomepage.dev/
 +        description: Official Homepage configuration & widget reference
 +        siteMonitor: https://gethomepage.dev
- 
--- My Third Group:
--    - My Third Service:
--        href: http://localhost/
--        description: Homepage is 😎
-+- Developer Feeds:
-+    - Next.js Blog:
-+        icon: /icons/nextjs.svg
-+        href: https://nextjs.org/blog
-+        description: Latest Next.js releases and engineering posts
-+        widget:
-+          type: feed
-+          url: https://nextjs.org/feed.xml
-+          maxItems: 5
-+          images: false
++    - GitHub:
++        icon: /icons/github.svg
++        href: https://github.com/
++        description: Code hosting, issues, and open-source ecosystem
++        siteMonitor: https://github.com
++
++- Engineering Feeds:
 +    - Node.js Blog:
 +        icon: /icons/nodejs.svg
 +        href: https://nodejs.org/en/blog
@@ -611,24 +640,22 @@ index 39b3792..1fd2ed4 100644
 +        widget:
 +          type: feed
 +          url: https://nodejs.org/en/feed/blog.xml
-+          maxItems: 5
++          maxItems: 6
 +          images: false
-+
-+- Schedule:
-+    - Calendar:
-+        icon: /icons/calendar.svg
-+        description: Monthly schedule & iCal / *arr integrations
++    - Cloudflare Blog:
++        icon: /icons/cloudflare.svg
++        href: https://blog.cloudflare.com/
++        description: Edge network, security, and infrastructure deep dives
 +        widget:
-+          type: calendar
-+          firstDayInWeek: monday
-+          view: monthly
-+          maxEvents: 10
-+          showTime: true
++          type: feed
++          url: https://blog.cloudflare.com/rss/
++          maxItems: 6
++          images: false
 diff --git a/src/skeleton/settings.yaml b/src/skeleton/settings.yaml
-index 2e828c0..bb2af02 100644
+index 2e828c0..245bb7c 100644
 --- a/src/skeleton/settings.yaml
 +++ b/src/skeleton/settings.yaml
-@@ -2,6 +2,48 @@
+@@ -2,6 +2,53 @@
  # For configuration options and examples, please see:
  # https://gethomepage.dev/configs/settings/
  
@@ -637,8 +664,9 @@ index 2e828c0..bb2af02 100644
 +# theme: dark
 +# color: slate
 +headerStyle: boxedWidgets
-+cardBlur: md
++# cardBlur omitted by default to keep scrolling & tab switches 60fps; background image is statically blurred
 +blockStyle: refined
++useEqualHeights: true
 +hideVersion: true
 +quicklaunch:
 +  searchDescriptions: true
@@ -653,10 +681,14 @@ index 2e828c0..bb2af02 100644
 +    tab: Dashboard
 +    style: row
 +    columns: 3
-+  Dopame & Docs:
++  Live Feeds & Schedule:
 +    tab: Dashboard
 +    style: row
-+    columns: 3
++    columns: 2
++  Dopame & Dev Portal:
++    tab: Dashboard
++    style: row
++    columns: 4
 +  Community & Docs:
 +    tab: Dashboard
 +    style: row
@@ -665,27 +697,28 @@ index 2e828c0..bb2af02 100644
 +    tab: Dashboard
 +    style: row
 +    columns: 3
-+  Developer Feeds:
-+    tab: Feeds & Calendar
++  Engineering Feeds:
++    tab: More Feeds & Refs
 +    style: row
 +    columns: 2
-+  Schedule:
-+    tab: Feeds & Calendar
++  Self-Hosted Reference:
++    tab: More Feeds & Refs
 +    style: row
-+    columns: 1
++    columns: 4
 +
  providers:
    openweathermap: openweathermapapikey
    weatherapi: weatherapiapikey
 diff --git a/src/skeleton/widgets.yaml b/src/skeleton/widgets.yaml
-index b1cf0f5..7403820 100644
+index b1cf0f5..1713788 100644
 --- a/src/skeleton/widgets.yaml
 +++ b/src/skeleton/widgets.yaml
-@@ -6,7 +6,24 @@
+@@ -6,7 +6,25 @@
      cpu: true
      memory: true
      disk: /
 +    uptime: true
++    refresh: 5000
 +
 +- openmeteo:
 +    label: Shanghai

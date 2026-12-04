@@ -2,6 +2,7 @@ import { useTranslation } from "next-i18next/pages";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 
+import DopameSelect from "./DopameSelect";
 import QuickManagePanel from "./QuickManagePanel";
 import {
   SAFE_APP_PROTOCOLS,
@@ -942,7 +943,26 @@ export default function DopameBridge() {
 
         register("upsert_service", async (args) => {
           const configData = await readConfigMap();
-          const result = upsertServiceInYaml(configData?.files?.["services.yaml"] || "", args);
+          let nextArgs = args;
+          const href = typeof args?.href === "string" ? args.href.trim() : "";
+          const hasCustomIcon =
+            typeof args?.icon === "string" && args.icon.trim() && args.icon.trim() !== "/icons/app-launcher.svg";
+          if (href && !hasCustomIcon && !/^https?:\/\//i.test(href)) {
+            try {
+              const extractRes = await fetch("/api/dopame/extract-icon", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ target: href, name: args?.name || "" }),
+              });
+              const extractData = await extractRes.json().catch(() => ({}));
+              if (extractRes.ok && extractData?.ok && extractData?.iconUrl) {
+                nextArgs = { ...args, icon: extractData.iconUrl };
+              }
+            } catch {
+              // keep caller icon / default fallback
+            }
+          }
+          const result = upsertServiceInYaml(configData?.files?.["services.yaml"] || "", nextArgs);
           if (result.error) {
             return { error: { code: "invalid_args", message: result.error } };
           }
@@ -1047,13 +1067,81 @@ export default function DopameBridge() {
 
   return (
     <>
+      <style>{`
+        html.light, html.scheme-light {
+          color-scheme: light;
+        }
+        html.dark, html.scheme-dark {
+          color-scheme: dark;
+        }
+        .service-card,
+        .bookmark > a {
+          transition: background-color 150ms ease, border-color 150ms ease !important;
+        }
+        html.scheme-dark .service-card,
+        html.scheme-dark .bookmark > a,
+        html.scheme-dark #information-widgets .shadow-md {
+          background-color: rgba(15, 23, 42, 0.58) !important;
+          border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        html.scheme-dark .service-card:hover,
+        html.scheme-dark .bookmark > a:hover {
+          background-color: rgba(30, 41, 59, 0.74) !important;
+          border-color: rgba(255, 255, 255, 0.14);
+        }
+        html.scheme-dark #tabs ul[role="tablist"] {
+          background-color: rgba(15, 23, 42, 0.56) !important;
+          border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        html.scheme-light #background {
+          filter: blur(8px) saturate(105%) brightness(106%) !important;
+        }
+        html.scheme-light #background::after {
+          content: "";
+          position: absolute;
+          inset: 0;
+          background: linear-gradient(180deg, rgba(248, 250, 252, 0.80) 0%, rgba(241, 245, 249, 0.88) 100%);
+          pointer-events: none;
+        }
+        html.scheme-light .service-card,
+        html.scheme-light .bookmark > a,
+        html.scheme-light #information-widgets .shadow-md {
+          background-color: rgba(255, 255, 255, 0.86) !important;
+          border: 1px solid rgba(15, 23, 42, 0.08);
+          box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+        }
+        html.scheme-light .service-card:hover,
+        html.scheme-light .bookmark > a:hover {
+          background-color: rgba(255, 255, 255, 0.95) !important;
+          border-color: rgba(15, 23, 42, 0.14);
+        }
+        html.scheme-light .service-block {
+          background-color: rgba(241, 245, 249, 0.88) !important;
+          border: 1px solid rgba(15, 23, 42, 0.05);
+        }
+        html.scheme-light .service-description,
+        html.scheme-light .bookmark-description {
+          color: rgb(71 85 105) !important;
+        }
+        html.scheme-light #tabs ul[role="tablist"] {
+          background-color: rgba(255, 255, 255, 0.68) !important;
+          border: 1px solid rgba(15, 23, 42, 0.08);
+        }
+        html.scheme-light #tabs button[role="tab"][aria-selected="true"] {
+          background-color: rgba(255, 255, 255, 0.96) !important;
+          box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+        }
+        #footer {
+          padding-bottom: 4.5rem;
+        }
+      `}</style>
       <div className="fixed bottom-6 inset-x-0 z-40 pointer-events-none">
         <div className="container mx-auto px-8 flex items-center justify-center gap-2">
           <button
             type="button"
             aria-label={t("editConfig")}
             onClick={handleOpenEditor}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md border border-theme-400/30 bg-white/75 text-theme-900 hover:bg-white/95 dark:bg-white/10 dark:text-white/90 dark:border-white/15 dark:hover:bg-white/20 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg border border-theme-400/30 bg-white/92 text-theme-900 hover:bg-white dark:bg-slate-900/90 dark:text-white/90 dark:border-white/15 dark:hover:bg-slate-800 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400/60"
           >
             <svg className="w-3.5 h-3.5 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <path d="M12 20h9" strokeLinecap="round" strokeLinejoin="round" />
@@ -1068,7 +1156,7 @@ export default function DopameBridge() {
               event.stopPropagation();
               window.dispatchEvent(new CustomEvent("dopame:quicklaunch"));
             }}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md border border-theme-400/30 bg-white/75 text-theme-900 hover:bg-white/95 dark:bg-white/10 dark:text-white/90 dark:border-white/15 dark:hover:bg-white/20 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg border border-theme-400/30 bg-white/92 text-theme-900 hover:bg-white dark:bg-slate-900/90 dark:text-white/90 dark:border-white/15 dark:hover:bg-slate-800 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400/60"
           >
             <svg className="w-3.5 h-3.5 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <circle cx="11" cy="11" r="7" />
@@ -1084,7 +1172,7 @@ export default function DopameBridge() {
             aria-label={t("switchLanguageLabel")}
             onClick={handleToggleLanguage}
             disabled={switchingLang}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md border border-theme-400/30 bg-white/75 text-theme-900 hover:bg-white/95 dark:bg-white/10 dark:text-white/90 dark:border-white/15 dark:hover:bg-white/20 transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium shadow-lg border border-theme-400/30 bg-white/92 text-theme-900 hover:bg-white dark:bg-slate-900/90 dark:text-white/90 dark:border-white/15 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
           >
             <svg className="w-3.5 h-3.5 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <circle cx="12" cy="12" r="9" />
@@ -1126,8 +1214,37 @@ export default function DopameBridge() {
           aria-modal="true"
           aria-label={t("modalTitle")}
           data-dopame-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
         >
+          <style>{`
+            html.light {
+              color-scheme: light;
+            }
+            html.dark {
+              color-scheme: dark;
+            }
+            [data-dopame-modal="true"] select {
+              color-scheme: light;
+            }
+            [data-dopame-modal="true"] select option,
+            [data-dopame-modal="true"] select optgroup {
+              background-color: #ffffff;
+              color: #0f172a;
+            }
+            .dark [data-dopame-modal="true"] {
+              color-scheme: dark;
+            }
+            .dark [data-dopame-modal="true"] select {
+              color-scheme: dark;
+              background-color: #1e293b;
+              color: #f1f5f9;
+            }
+            .dark [data-dopame-modal="true"] select option,
+            .dark [data-dopame-modal="true"] select optgroup {
+              background-color: #1e293b;
+              color: #f1f5f9;
+            }
+          `}</style>
           <div className="w-full max-w-3xl rounded-xl shadow-2xl border border-white/15 bg-white/95 dark:bg-slate-900/95 text-theme-900 dark:text-theme-100 flex flex-col max-h-[90vh]">
             <div className="flex items-center justify-between px-4 py-3 border-b border-theme-200 dark:border-white/10">
               <div>
@@ -1189,6 +1306,11 @@ export default function DopameBridge() {
                   appsLoading={appsLoading}
                   onRefreshApps={fetchInstalledApps}
                   onLaunchTarget={launchTarget}
+                  onAssetsChanged={loadAssets}
+                  onNotice={(msg) => {
+                    setErrorMessage("");
+                    setStatusMessage(msg);
+                  }}
                   busy={loading || saving}
                   onError={(msg) => {
                     setStatusMessage("");
@@ -1214,27 +1336,23 @@ export default function DopameBridge() {
                       <label htmlFor="dopame-config-file" className="text-xs font-medium shrink-0">
                         {t("configFile")}
                       </label>
-                      <select
+                      <DopameSelect
                         id="dopame-config-file"
                         aria-label={t("configFile")}
                         value={selectedFile}
                         onChange={handleSelectFile}
                         disabled={loading || saving}
-                        className="rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100"
-                      >
-                        {CONFIG_FILES.map((file) => (
-                          <option key={file.name} value={file.name}>
-                            {file.label}
-                          </option>
-                        ))}
-                      </select>
+                        options={CONFIG_FILES.map((file) => ({ value: file.name, label: file.label }))}
+                        className="min-w-[230px] rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+                      />
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
                       {currentSnippets.length > 0 && (
-                        <select
+                        <DopameSelect
                           aria-label={t("insertPreset")}
                           value=""
+                          placeholder={t("insertPreset")}
                           onChange={(e) => {
                             const idx = Number(e.target.value);
                             if (Number.isInteger(idx) && currentSnippets[idx]) {
@@ -1243,15 +1361,9 @@ export default function DopameBridge() {
                             }
                           }}
                           disabled={loading || saving}
-                          className="rounded-md border border-sky-400/40 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 cursor-pointer"
-                        >
-                          <option value="">{t("insertPreset")}</option>
-                          {currentSnippets.map((item, index) => (
-                            <option key={item.label} value={index}>
-                              {item.label}
-                            </option>
-                          ))}
-                        </select>
+                          options={currentSnippets.map((item, index) => ({ value: index, label: item.label }))}
+                          className="rounded-md border border-sky-400/40 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300"
+                        />
                       )}
                       <label className="rounded-md px-2 py-1 text-[11px] font-medium border border-theme-300 dark:border-white/15 hover:bg-theme-100 dark:hover:bg-white/10 cursor-pointer">
                         {t("importBtn")}
@@ -1345,20 +1457,15 @@ export default function DopameBridge() {
                       <label htmlFor="dopame-asset-category" className="text-xs font-medium">
                         {t("assetCategory")}
                       </label>
-                      <select
+                      <DopameSelect
                         id="dopame-asset-category"
                         aria-label={t("assetCategory")}
                         value={assetCategory}
                         onChange={(e) => setAssetCategory(e.target.value)}
                         disabled={uploadingAsset}
-                        className="rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100"
-                      >
-                        {ASSET_CATEGORIES.map((cat) => (
-                          <option key={cat.id} value={cat.id}>
-                            {cat.label}
-                          </option>
-                        ))}
-                      </select>
+                        options={ASSET_CATEGORIES.map((cat) => ({ value: cat.id, label: cat.label }))}
+                        className="min-w-[160px] rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+                      />
                     </div>
                     <label className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 cursor-pointer">
                       <span>{uploadingAsset ? t("uploading") : t("uploadFile")}</span>

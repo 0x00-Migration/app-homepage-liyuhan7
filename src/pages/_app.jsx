@@ -81,6 +81,9 @@ function MyApp({ Component, pageProps }) {
       <SWRConfig
         value={{
           fetcher: (resource, init) => fetch(resource, init).then((res) => res.json()),
+          revalidateOnFocus: false,
+          dedupingInterval: 15000,
+          keepPreviousData: true,
         }}
       >
         <Head>

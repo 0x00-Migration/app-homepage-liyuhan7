@@ -263,7 +263,7 @@ function Home({ initialSettings }) {
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("dopame:quicklaunch", handleQuickLaunchToggle);
     };
-  });
+  }, [quicklaunchDisabled]);
 
   const tabs = useMemo(
     () => [
@@ -281,7 +281,7 @@ function Home({ initialSettings }) {
       const initialTab = asPath.substring(asPath.indexOf("#") + 1);
       setActiveTab(initialTab === "/" ? slugifyAndEncode(tabs["0"]) : initialTab);
     }
-  });
+  }, [activeTab, asPath, setActiveTab, tabs]);
 
   const servicesAndBookmarksGroups = useMemo(() => {
     const tabGroupFilter = (g) => g && [activeTab, ""].includes(slugifyAndEncode(settings.layout?.[g.name]?.tab));
@@ -558,6 +558,27 @@ export default function Wrapper({ initialSettings, fallback }) {
     body.style.backgroundAttachment = "";
   }, [backgroundImage, opacity, theme, color, initialSettings.color, initialSettings.font]);
 
+  const bgFilters = [];
+  if (backgroundBlur) {
+    const blurMap = {
+      "": "4px",
+      xs: "2px",
+      sm: "4px",
+      md: "8px",
+      lg: "12px",
+      xl: "16px",
+      "2xl": "24px",
+      "3xl": "32px",
+    };
+    bgFilters.push(`blur(${blurMap[String(initialSettings.background.blur ?? "")] || "4px"})`);
+  }
+  if (backgroundSaturate) {
+    bgFilters.push(`saturate(${initialSettings.background.saturate}%)`);
+  }
+  if (backgroundBrightness) {
+    bgFilters.push(`brightness(${initialSettings.background.brightness}%)`);
+  }
+
   return (
     <>
       {backgroundImage && (
@@ -566,21 +587,13 @@ export default function Wrapper({ initialSettings, fallback }) {
           aria-hidden="true"
           style={{
             backgroundImage: `linear-gradient(rgb(var(--bg-color) / ${opacity}), rgb(var(--bg-color) / ${opacity})), url('${backgroundImage}')`,
+            ...(bgFilters.length ? { filter: bgFilters.join(" ") } : {}),
+            ...(backgroundBlur ? { transform: "scale(1.04)", willChange: "transform" } : {}),
           }}
         />
       )}
       <div id="page_wrapper" className="relative h-full">
-        <div
-          id="inner_wrapper"
-          tabIndex="-1"
-          className={classNames(
-            "w-full h-full overflow-auto",
-            backgroundBlur &&
-              `backdrop-blur${initialSettings.background.blur?.length ? `-${initialSettings.background.blur}` : ""}`,
-            backgroundSaturate && `backdrop-saturate-${initialSettings.background.saturate}`,
-            backgroundBrightness && `backdrop-brightness-${initialSettings.background.brightness}`,
-          )}
-        >
+        <div id="inner_wrapper" tabIndex="-1" className="w-full h-full overflow-auto">
           <Index initialSettings={initialSettings} fallback={fallback} />
         </div>
       </div>

@@ -17,6 +17,7 @@ import {
   upsertServiceInYaml,
   validateHttpUrl,
 } from "./configHelpers";
+import DopameSelect from "./DopameSelect";
 import { useDopameI18n } from "./i18n";
 import {
   ALL_UPSTREAM_SERVICE_WIDGETS,
@@ -26,6 +27,124 @@ import {
   buildGenericServiceWidget,
 } from "./widgetCatalog";
 
+const DOPAME_LEGACY_XDG_MAP = {
+  files: "system-file-manager",
+  browser: "web-browser",
+  editor: "accessories-text-editor",
+  term: "utilities-terminal",
+  store: "system-software-install",
+  settings: "preferences-desktop",
+  office: "x-office-document",
+  calendar: "x-office-calendar",
+  app: "application-x-executable",
+  music: "applications-multimedia",
+  video: "camera-video",
+  photo: "camera-photo",
+  code: "applications-development",
+};
+
+const DOPAME_FALLBACK_SVG_MAP = {
+  term: "/icons/terminal.svg",
+  code: "/icons/terminal.svg",
+  editor: "/icons/terminal.svg",
+  calendar: "/icons/calendar.svg",
+  dash: "/icons/grafana.svg",
+  chart: "/icons/grafana.svg",
+  files: "/icons/nextcloud.svg",
+  office: "/icons/nextcloud.svg",
+  video: "/icons/jellyfin.svg",
+  music: "/icons/jellyfin.svg",
+  photo: "/icons/immich.svg",
+  browser: "/icons/homepage.svg",
+};
+
+function runtimeDynamicImport(specifier) {
+  return Function("s", "return import(s)")(specifier);
+}
+
+function isDirectImageIconRef(value) {
+  if (typeof value !== "string") return false;
+  const v = value.trim();
+  return (
+    v.startsWith("data:image/") ||
+    v.startsWith("http://") ||
+    v.startsWith("https://") ||
+    v.startsWith("/") ||
+    v.startsWith("acde://") ||
+    v.startsWith("blob:")
+  );
+}
+
+function stripOuterQuotes(value) {
+  const s = String(value || "").trim();
+  if ((s.startsWith('"') && s.endsWith('"') && s.length >= 2) || (s.startsWith("'") && s.endsWith("'") && s.length >= 2)) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function mimeToExt(mimeType, fallbackUrl) {
+  const mime = String(mimeType || "").toLowerCase();
+  if (mime.includes("svg")) return ".svg";
+  if (mime.includes("png")) return ".png";
+  if (mime.includes("webp")) return ".webp";
+  if (mime.includes("jpeg") || mime.includes("jpg")) return ".jpg";
+  if (mime.includes("icon") || mime.includes("ico")) return ".ico";
+  const match = String(fallbackUrl || "").match(/\.(svg|png|webp|jpg|jpeg|ico)(?:[?#]|$)/i);
+  return match ? `.${match[1].toLowerCase()}` : ".png";
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Failed to read icon blob"));
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      resolve(result.includes(",") ? result.slice(result.indexOf(",") + 1) : result);
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function cacheRemoteIconToAssets(iconUrl, stem) {
+  if (!isDirectImageIconRef(iconUrl)) return null;
+  const safeStem =
+    String(stem || "app")
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || "app";
+
+  let dataBase64 = "";
+  let ext = ".png";
+
+  if (iconUrl.startsWith("data:image/")) {
+    const header = iconUrl.slice(0, iconUrl.indexOf(","));
+    ext = mimeToExt(header, "");
+    dataBase64 = iconUrl.slice(iconUrl.indexOf(",") + 1);
+  } else {
+    const res = await fetch(iconUrl);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob || blob.size === 0 || blob.size > 4 * 1024 * 1024) return null;
+    ext = mimeToExt(blob.type, iconUrl);
+    dataBase64 = await blobToBase64(blob);
+  }
+
+  if (!dataBase64) return null;
+  const filename = `dopame-${safeStem}${ext}`;
+  const uploadRes = await fetch("/api/dopame/assets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category: "icons", name: filename, dataBase64 }),
+  });
+  const uploadData = await uploadRes.json().catch(() => ({}));
+  if (!uploadRes.ok || !uploadData?.asset?.url) {
+    return null;
+  }
+  return uploadData.asset.url;
+}
+
 export default function QuickManagePanel({
   files,
   assets,
@@ -33,6 +152,8 @@ export default function QuickManagePanel({
   appsLoading,
   onRefreshApps,
   onLaunchTarget,
+  onAssetsChanged,
+  onNotice,
   busy,
   onSaveYaml,
   onError,
@@ -85,9 +206,20 @@ export default function QuickManagePanel({
   const [appGroup, setAppGroup] = useState("Dopame & Docs");
   const [appName, setAppName] = useState("");
   const [appIcon, setAppIcon] = useState("/icons/app-launcher.svg");
-  const [appProtocolUrl, setAppProtocolUrl] = useState("vscode://");
+  const [appProtocolUrl, setAppProtocolUrl] = useState("");
   const [appExecCmd, setAppExecCmd] = useState("");
   const [appExecArgs, setAppExecArgs] = useState("");
+  const [extractingIcon, setExtractingIcon] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  const clearFieldError = (field) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
 
   // Appearance form state
   const [appTitle, setAppTitle] = useState(initialAppearance.title);
@@ -151,6 +283,14 @@ export default function QuickManagePanel({
 
   const handleAddService = async (event) => {
     event.preventDefault();
+    if (!svcName.trim()) {
+      const msg = t("errRequiredServiceName");
+      setFieldErrors({ svcName: msg });
+      onError(msg);
+      document.getElementById("qm-svc-name")?.focus();
+      return;
+    }
+    setFieldErrors({});
     let widget;
 
     if (widgetMode === "all") {
@@ -224,6 +364,16 @@ export default function QuickManagePanel({
 
   const handleAddBookmark = async (event) => {
     event.preventDefault();
+    const errors = {};
+    if (!bmName.trim()) errors.bmName = t("errRequiredBookmarkName");
+    if (!bmHref.trim()) errors.bmHref = t("errRequiredBookmarkHref");
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      onError(Object.values(errors).join(" "));
+      document.getElementById(errors.bmName ? "qm-bm-name" : "qm-bm-href")?.focus();
+      return;
+    }
+    setFieldErrors({});
     const res = addBookmarkToYaml(files["bookmarks.yaml"] || "", {
       group: bmGroup,
       name: bmName,
@@ -284,16 +434,105 @@ export default function QuickManagePanel({
     await onSaveYaml("widgets.yaml", res.yaml, `Removed info widget "${res.removedType}"`);
   };
 
+  const extractIconViaApi = async (target, name, iconName) => {
+    const res = await fetch("/api/dopame/extract-icon", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        target,
+        ...(name ? { name } : {}),
+        ...(iconName ? { iconName } : {}),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.ok || !data?.iconUrl) {
+      return { ok: false, error: data?.error || `HTTP ${res.status}` };
+    }
+    if (typeof onAssetsChanged === "function") {
+      onAssetsChanged();
+    }
+    return { ok: true, iconUrl: data.iconUrl, source: data.source || null };
+  };
+
+  const resolveDopameAppIcon = async (app) => {
+    const appId = String(app?.id || "").trim();
+    const label = String(app?.label || appId).trim();
+    const rawIcon = typeof app?.icon === "string" ? app.icon.trim() : "";
+
+    // 1. Direct URL / data URI / package icon exposed by Dopame OS runtime
+    if (isDirectImageIconRef(rawIcon)) {
+      if (rawIcon.startsWith("/api/dopame/assets/") || rawIcon.startsWith("/icons/")) {
+        return rawIcon;
+      }
+      try {
+        const cached = await cacheRemoteIconToAssets(rawIcon, appId);
+        if (cached) {
+          if (typeof onAssetsChanged === "function") onAssetsChanged();
+          return cached;
+        }
+      } catch {
+        // fall through to runtime/backend resolution
+      }
+      if (rawIcon.startsWith("http://") || rawIcon.startsWith("https://") || rawIcon.startsWith("/")) {
+        return rawIcon;
+      }
+    }
+
+    // 2. Dopame OS runtime acde:icons theme lookup (if available in session)
+    if (rawIcon) {
+      try {
+        const iconsMod = await runtimeDynamicImport("acde:icons");
+        const iconsApi = iconsMod?.icons ?? iconsMod?.default ?? iconsMod;
+        if (iconsApi && typeof iconsApi.lookup === "function") {
+          const candidates = [rawIcon, DOPAME_LEGACY_XDG_MAP[rawIcon]].filter(Boolean);
+          const resolvedUrl = await iconsApi.lookup(candidates, 64);
+          if (resolvedUrl && isDirectImageIconRef(resolvedUrl)) {
+            const cached = await cacheRemoteIconToAssets(resolvedUrl, appId).catch(() => null);
+            if (cached) {
+              if (typeof onAssetsChanged === "function") onAssetsChanged();
+              return cached;
+            }
+            if (resolvedUrl.startsWith("http://") || resolvedUrl.startsWith("https://") || resolvedUrl.startsWith("/")) {
+              return resolvedUrl;
+            }
+          }
+        }
+      } catch {
+        // acde:icons unavailable in app sandbox; fall back to backend lookup
+      }
+    }
+
+    // 3. Backend Dopame OS package directory / Linux XDG theme lookup
+    try {
+      const apiRes = await extractIconViaApi(`dopame-app://${appId}`, label, rawIcon);
+      if (apiRes.ok && apiRes.iconUrl) {
+        return apiRes.iconUrl;
+      }
+    } catch {
+      // fall back to built-in SVG
+    }
+
+    // 4. Local semantic offline SVG fallback
+    return DOPAME_FALLBACK_SVG_MAP[rawIcon] || "/icons/app-launcher.svg";
+  };
+
   const handleAddDopameApp = async (app) => {
     const appId = String(app?.id || "").trim();
     const label = String(app?.label || appId).trim();
     if (!appId) return;
+    setExtractingIcon(true);
+    let resolvedIcon = "/icons/app-launcher.svg";
+    try {
+      resolvedIcon = await resolveDopameAppIcon(app);
+    } finally {
+      setExtractingIcon(false);
+    }
     const res = upsertServiceInYaml(files["services.yaml"] || "", {
       group: appGroup || "Dopame & Docs",
       name: label,
       href: `dopame-app://${appId}`,
       description: `Dopame OS app (${appId})`,
-      icon: "/icons/app-launcher.svg",
+      icon: resolvedIcon,
     });
     if (res.error) {
       onError(res.error);
@@ -302,30 +541,100 @@ export default function QuickManagePanel({
     await onSaveYaml("services.yaml", res.yaml, t("statusAddedApp", { name: label }));
   };
 
+  const handleExtractNativeIcon = async () => {
+    const cleanTarget = appMode === "exec" ? stripOuterQuotes(appExecCmd) : String(appProtocolUrl || "").trim();
+    if (!cleanTarget) {
+      const msg = t("iconExtractNeedTarget");
+      const key = appMode === "exec" ? "appExecCmd" : "appProtocolUrl";
+      setFieldErrors((prev) => ({ ...prev, [key]: msg }));
+      onError(msg);
+      document.getElementById(appMode === "exec" ? "qm-app-cmd" : "qm-app-proto")?.focus();
+      return;
+    }
+    setExtractingIcon(true);
+    try {
+      const result = await extractIconViaApi(cleanTarget, appName.trim());
+      if (result.ok && result.iconUrl) {
+        setAppIcon(result.iconUrl);
+        if (typeof onNotice === "function") {
+          onNotice(t("iconExtracted", { url: result.iconUrl }));
+        }
+      } else {
+        onError(t("iconExtractFailed", { reason: result.error || "not found" }));
+      }
+    } catch (err) {
+      onError(t("iconExtractFailed", { reason: err?.message || "request failed" }));
+    } finally {
+      setExtractingIcon(false);
+    }
+  };
+
   const handleAddNativeApp = async (event) => {
     event.preventDefault();
-    const targetHref =
-      appMode === "exec" ? encodeDopameExecUri(appExecCmd, appExecArgs) : String(appProtocolUrl || "").trim();
-    if (!targetHref) {
-      onError(appMode === "exec" ? "Executable command is required." : "Protocol URI is required.");
+    const cleanName = appName.trim();
+    const cleanCmd = stripOuterQuotes(appExecCmd);
+    const cleanProto = String(appProtocolUrl || "").trim();
+    const errors = {};
+    if (!cleanName) {
+      errors.appName = t("errRequiredAppName");
+    }
+    if (appMode === "exec") {
+      if (!cleanCmd) errors.appExecCmd = t("errRequiredCommand");
+    } else if (!cleanProto) {
+      errors.appProtocolUrl = t("errRequiredProtocol");
+    }
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      onError(Object.values(errors).join(" "));
+      const firstId = errors.appName
+        ? "qm-app-name"
+        : appMode === "exec"
+          ? "qm-app-cmd"
+          : "qm-app-proto";
+      document.getElementById(firstId)?.focus();
       return;
+    }
+    setFieldErrors({});
+    const targetHref = appMode === "exec" ? encodeDopameExecUri(cleanCmd, appExecArgs) : cleanProto;
+    if (!targetHref) {
+      const msg = appMode === "exec" ? t("errRequiredCommand") : t("errRequiredProtocol");
+      onError(msg);
+      return;
+    }
+    let resolvedIcon = appIcon.trim() || "/icons/app-launcher.svg";
+    if (resolvedIcon === "/icons/app-launcher.svg") {
+      setExtractingIcon(true);
+      try {
+        const extracted = await extractIconViaApi(appMode === "exec" ? cleanCmd : targetHref, cleanName);
+        if (extracted.ok && extracted.iconUrl) {
+          resolvedIcon = extracted.iconUrl;
+          setAppIcon(extracted.iconUrl);
+        }
+      } catch {
+        // gracefully keep default icon
+      } finally {
+        setExtractingIcon(false);
+      }
     }
     const res = upsertServiceInYaml(files["services.yaml"] || "", {
       group: appGroup || "Dopame & Docs",
-      name: appName,
+      name: cleanName,
       href: targetHref,
-      description: appMode === "exec" ? `Local app: ${appExecCmd.trim()}` : `Desktop shortcut (${targetHref})`,
-      icon: appIcon || "/icons/app-launcher.svg",
+      description: appMode === "exec" ? `Local app: ${cleanCmd}` : `Desktop shortcut (${targetHref})`,
+      icon: resolvedIcon,
     });
     if (res.error) {
       onError(res.error);
       return;
     }
-    const ok = await onSaveYaml("services.yaml", res.yaml, t("statusAddedApp", { name: appName.trim() }));
+    const ok = await onSaveYaml("services.yaml", res.yaml, t("statusAddedApp", { name: cleanName }));
     if (ok) {
       setAppName("");
+      setAppProtocolUrl("");
       setAppExecCmd("");
       setAppExecArgs("");
+      setAppIcon("/icons/app-launcher.svg");
+      setFieldErrors({});
     }
   };
 
@@ -348,6 +657,9 @@ export default function QuickManagePanel({
 
   const inputClass =
     "w-full rounded-md border border-theme-300 dark:border-white/15 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-sky-400/60";
+  const errorInputClass =
+    "w-full rounded-md border border-rose-500 dark:border-rose-400 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-theme-900 dark:text-theme-100 focus:outline-none focus:ring-2 focus:ring-rose-400/60";
+  const fieldClass = (key) => (fieldErrors[key] ? errorInputClass : inputClass);
 
   return (
     <div className="flex flex-col gap-3">
@@ -362,7 +674,10 @@ export default function QuickManagePanel({
           <button
             key={item.id}
             type="button"
-            onClick={() => setSection(item.id)}
+            onClick={() => {
+              setSection(item.id);
+              setFieldErrors({});
+            }}
             className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors cursor-pointer ${
               section === item.id
                 ? "border-sky-400/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
@@ -377,6 +692,7 @@ export default function QuickManagePanel({
       {section === "services" && (
         <div className="flex flex-col gap-3">
           <form
+            noValidate
             onSubmit={handleAddService}
             className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-lg border border-theme-200 dark:border-white/10 bg-theme-50/70 dark:bg-white/5 p-3"
           >
@@ -407,11 +723,18 @@ export default function QuickManagePanel({
                 id="qm-svc-name"
                 placeholder={t("serviceNamePlaceholder")}
                 value={svcName}
-                onChange={(e) => setSvcName(e.target.value)}
+                onChange={(e) => {
+                  setSvcName(e.target.value);
+                  clearFieldError("svcName");
+                }}
                 disabled={busy}
                 required
-                className={inputClass}
+                aria-invalid={Boolean(fieldErrors.svcName)}
+                className={fieldClass("svcName")}
               />
+              {fieldErrors.svcName && (
+                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{fieldErrors.svcName}</p>
+              )}
             </div>
 
             <div>
@@ -493,39 +816,33 @@ export default function QuickManagePanel({
                   <label htmlFor="qm-svc-cat" className="block text-[11px] font-medium mb-1">
                     {t("widgetCategory")}
                   </label>
-                  <select
+                  <DopameSelect
                     id="qm-svc-cat"
+                    aria-label={t("widgetCategory")}
                     value={widgetCategory}
                     onChange={(e) => handleCategoryChange(e.target.value)}
                     disabled={busy}
+                    options={WIDGET_CATEGORIES.map((c) => ({ value: c.id, label: c.label[lang] || c.label.en }))}
                     className={inputClass}
-                  >
-                    {WIDGET_CATEGORIES.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label[lang] || c.label.en}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 <div>
                   <label htmlFor="qm-svc-preset" className="block text-[11px] font-medium mb-1">
                     {t("widgetPreset")}
                   </label>
-                  <select
+                  <DopameSelect
                     id="qm-svc-preset"
+                    aria-label={t("widgetPreset")}
                     value={svcPreset}
                     onChange={(e) => handlePresetChange(e.target.value)}
                     disabled={busy}
+                    options={[
+                      { value: "none", label: t("widgetPresetNone") },
+                      ...curatedInCategory.map((p) => ({ value: p.id, label: p.label[lang] || p.label.en })),
+                    ]}
                     className={inputClass}
-                  >
-                    <option value="none">{t("widgetPresetNone")}</option>
-                    {curatedInCategory.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label[lang] || p.label.en}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 {svcPreset !== "none" && svcPreset !== "calendar" && svcPreset !== "docker" && svcPreset !== "stocks" && (
@@ -600,19 +917,15 @@ export default function QuickManagePanel({
                   <label htmlFor="qm-all-type" className="block text-[11px] font-medium mb-1">
                     {t("widgetType")}
                   </label>
-                  <select
+                  <DopameSelect
                     id="qm-all-type"
+                    aria-label={t("widgetType")}
                     value={genericWidgetType}
                     onChange={(e) => setGenericWidgetType(e.target.value)}
                     disabled={busy}
+                    options={filteredUpstreamWidgets.map((w) => ({ value: w, label: w }))}
                     className={inputClass}
-                  >
-                    {filteredUpstreamWidgets.map((w) => (
-                      <option key={w} value={w}>
-                        {w}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 <div>
@@ -756,6 +1069,7 @@ export default function QuickManagePanel({
       {section === "bookmarks" && (
         <div className="flex flex-col gap-3">
           <form
+            noValidate
             onSubmit={handleAddBookmark}
             className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-lg border border-theme-200 dark:border-white/10 bg-theme-50/70 dark:bg-white/5 p-3"
           >
@@ -786,11 +1100,18 @@ export default function QuickManagePanel({
                 id="qm-bm-name"
                 placeholder={t("bookmarkNamePlaceholder")}
                 value={bmName}
-                onChange={(e) => setBmName(e.target.value)}
+                onChange={(e) => {
+                  setBmName(e.target.value);
+                  clearFieldError("bmName");
+                }}
                 disabled={busy}
                 required
-                className={inputClass}
+                aria-invalid={Boolean(fieldErrors.bmName)}
+                className={fieldClass("bmName")}
               />
+              {fieldErrors.bmName && (
+                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{fieldErrors.bmName}</p>
+              )}
             </div>
 
             <div>
@@ -801,11 +1122,18 @@ export default function QuickManagePanel({
                 id="qm-bm-href"
                 placeholder={t("bookmarkHrefPlaceholder")}
                 value={bmHref}
-                onChange={(e) => setBmHref(e.target.value)}
+                onChange={(e) => {
+                  setBmHref(e.target.value);
+                  clearFieldError("bmHref");
+                }}
                 disabled={busy}
                 required
-                className={inputClass}
+                aria-invalid={Boolean(fieldErrors.bmHref)}
+                className={fieldClass("bmHref")}
               />
+              {fieldErrors.bmHref && (
+                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{fieldErrors.bmHref}</p>
+              )}
             </div>
 
             <div>
@@ -883,19 +1211,15 @@ export default function QuickManagePanel({
               <label htmlFor="qm-info-preset" className="block text-[11px] font-medium mb-1">
                 {t("infoWidgetPreset")}
               </label>
-              <select
+              <DopameSelect
                 id="qm-info-preset"
+                aria-label={t("infoWidgetPreset")}
                 value={infoPresetType}
                 onChange={(e) => handleInfoPresetChange(e.target.value)}
                 disabled={busy}
+                options={INFO_WIDGET_PRESETS.map((p) => ({ value: p.type, label: p.label[lang] || p.label.en }))}
                 className={inputClass}
-              >
-                {INFO_WIDGET_PRESETS.map((p) => (
-                  <option key={p.type} value={p.type}>
-                    {p.label[lang] || p.label.en}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div>
@@ -980,6 +1304,13 @@ export default function QuickManagePanel({
                     className="flex items-center justify-between gap-2 rounded-md border border-theme-200 dark:border-white/10 bg-white/60 dark:bg-white/5 px-2.5 py-1.5 text-xs"
                   >
                     <div className="min-w-0 flex items-center gap-2">
+                      {isDirectImageIconRef(app.icon) && (
+                        <img
+                          src={app.icon}
+                          alt=""
+                          className="w-5 h-5 rounded object-contain shrink-0 bg-black/5 dark:bg-white/10"
+                        />
+                      )}
                       <span className="font-medium truncate">{app.label || app.id}</span>
                       <span className="font-mono text-[10px] opacity-60 truncate">{app.id}</span>
                     </div>
@@ -993,9 +1324,9 @@ export default function QuickManagePanel({
                       </button>
                       <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || extractingIcon}
                         onClick={() => handleAddDopameApp(app)}
-                        className="rounded px-2 py-0.5 text-[11px] bg-sky-600 text-white hover:bg-sky-500 cursor-pointer"
+                        className="rounded px-2 py-0.5 text-[11px] bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
                       >
                         {t("addToHomepage")}
                       </button>
@@ -1007,6 +1338,7 @@ export default function QuickManagePanel({
           </div>
 
           <form
+            noValidate
             onSubmit={handleAddNativeApp}
             className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-lg border border-theme-200 dark:border-white/10 bg-theme-50/70 dark:bg-white/5 p-3"
           >
@@ -1015,7 +1347,10 @@ export default function QuickManagePanel({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setAppMode("protocol")}
+                  onClick={() => {
+                    setAppMode("protocol");
+                    clearFieldError("appExecCmd");
+                  }}
                   className={`rounded-md px-2 py-1 text-[11px] font-medium border cursor-pointer ${
                     appMode === "protocol"
                       ? "border-sky-400/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
@@ -1026,7 +1361,10 @@ export default function QuickManagePanel({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAppMode("exec")}
+                  onClick={() => {
+                    setAppMode("exec");
+                    clearFieldError("appProtocolUrl");
+                  }}
                   className={`rounded-md px-2 py-1 text-[11px] font-medium border cursor-pointer ${
                     appMode === "exec"
                       ? "border-sky-400/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
@@ -1060,11 +1398,18 @@ export default function QuickManagePanel({
                 id="qm-app-name"
                 placeholder={t("appDisplayNamePlaceholder")}
                 value={appName}
-                onChange={(e) => setAppName(e.target.value)}
+                onChange={(e) => {
+                  setAppName(e.target.value);
+                  clearFieldError("appName");
+                }}
                 disabled={busy}
                 required
-                className={inputClass}
+                aria-invalid={Boolean(fieldErrors.appName)}
+                className={fieldClass("appName")}
               />
+              {fieldErrors.appName && (
+                <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{fieldErrors.appName}</p>
+              )}
             </div>
 
             {appMode === "protocol" ? (
@@ -1076,11 +1421,18 @@ export default function QuickManagePanel({
                   id="qm-app-proto"
                   placeholder={t("appProtocolPlaceholder")}
                   value={appProtocolUrl}
-                  onChange={(e) => setAppProtocolUrl(e.target.value)}
+                  onChange={(e) => {
+                    setAppProtocolUrl(e.target.value);
+                    clearFieldError("appProtocolUrl");
+                  }}
                   disabled={busy}
                   required
-                  className={inputClass}
+                  aria-invalid={Boolean(fieldErrors.appProtocolUrl)}
+                  className={fieldClass("appProtocolUrl")}
                 />
+                {fieldErrors.appProtocolUrl && (
+                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{fieldErrors.appProtocolUrl}</p>
+                )}
               </div>
             ) : (
               <>
@@ -1092,11 +1444,18 @@ export default function QuickManagePanel({
                     id="qm-app-cmd"
                     placeholder={t("appCommandPlaceholder")}
                     value={appExecCmd}
-                    onChange={(e) => setAppExecCmd(e.target.value)}
+                    onChange={(e) => {
+                      setAppExecCmd(e.target.value);
+                      clearFieldError("appExecCmd");
+                    }}
                     disabled={busy}
                     required
-                    className={inputClass}
+                    aria-invalid={Boolean(fieldErrors.appExecCmd)}
+                    className={fieldClass("appExecCmd")}
                   />
+                  {fieldErrors.appExecCmd && (
+                    <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{fieldErrors.appExecCmd}</p>
+                  )}
                 </div>
                 <div>
                   <label htmlFor="qm-app-args" className="block text-[11px] font-medium mb-1">
@@ -1114,25 +1473,42 @@ export default function QuickManagePanel({
               </>
             )}
 
-            <div>
+            <div className={appMode === "exec" ? "sm:col-span-2" : ""}>
               <label htmlFor="qm-app-icon" className="block text-[11px] font-medium mb-1">
                 {t("icon")}
               </label>
-              <input
-                id="qm-app-icon"
-                list="qm-icon-choices"
-                value={appIcon}
-                onChange={(e) => setAppIcon(e.target.value)}
-                disabled={busy}
-                className={inputClass}
-              />
+              <div className="flex items-center gap-1.5">
+                {isDirectImageIconRef(appIcon) && (
+                  <img
+                    src={appIcon}
+                    alt=""
+                    className="w-7 h-7 rounded border border-theme-300 dark:border-white/15 object-contain shrink-0 bg-black/5 dark:bg-white/10 p-0.5"
+                  />
+                )}
+                <input
+                  id="qm-app-icon"
+                  list="qm-icon-choices"
+                  value={appIcon}
+                  onChange={(e) => setAppIcon(e.target.value)}
+                  disabled={busy || extractingIcon}
+                  className={inputClass}
+                />
+                <button
+                  type="button"
+                  onClick={handleExtractNativeIcon}
+                  disabled={busy || extractingIcon}
+                  className="rounded-md px-2.5 py-1.5 text-[11px] font-medium border border-sky-400/50 text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  {extractingIcon ? t("extractingIcon") : t("extractAppIcon")}
+                </button>
+              </div>
             </div>
 
             <div className="sm:col-span-2 flex items-center justify-between gap-2 pt-1">
               <span className="text-[11px] text-theme-500 dark:text-theme-400">{t("appLauncherHint")}</span>
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || extractingIcon}
                 className="rounded-md px-3 py-1.5 text-xs font-medium bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer shrink-0"
               >
                 {t("addAppShortcut")}
@@ -1164,69 +1540,77 @@ export default function QuickManagePanel({
             <label htmlFor="qm-app-lang" className="block text-[11px] font-medium mb-1">
               {t("interfaceLanguage")}
             </label>
-            <select
+            <DopameSelect
               id="qm-app-lang"
+              aria-label={t("interfaceLanguage")}
               value={appLanguage}
               onChange={(e) => setAppLanguage(e.target.value)}
               disabled={busy}
+              options={[
+                { value: "en", label: t("langEn") },
+                { value: "zh-Hans", label: t("langZhHans") },
+              ]}
               className={inputClass}
-            >
-              <option value="en">{t("langEn")}</option>
-              <option value="zh-Hans">{t("langZhHans")}</option>
-            </select>
+            />
           </div>
 
           <div>
             <label htmlFor="qm-app-header" className="block text-[11px] font-medium mb-1">
               {t("headerStyle")}
             </label>
-            <select
+            <DopameSelect
               id="qm-app-header"
+              aria-label={t("headerStyle")}
               value={appHeaderStyle}
               onChange={(e) => setAppHeaderStyle(e.target.value)}
               disabled={busy}
+              options={[
+                { value: "boxedWidgets", label: t("headerBoxedWidgets") },
+                { value: "boxed", label: t("headerBoxed") },
+                { value: "underlined", label: t("headerUnderlined") },
+                { value: "clean", label: t("headerClean") },
+              ]}
               className={inputClass}
-            >
-              <option value="boxedWidgets">{t("headerBoxedWidgets")}</option>
-              <option value="boxed">{t("headerBoxed")}</option>
-              <option value="underlined">{t("headerUnderlined")}</option>
-              <option value="clean">{t("headerClean")}</option>
-            </select>
+            />
           </div>
 
           <div>
             <label htmlFor="qm-app-blur" className="block text-[11px] font-medium mb-1">
               {t("cardBlur")}
             </label>
-            <select
+            <DopameSelect
               id="qm-app-blur"
+              aria-label={t("cardBlur")}
               value={appCardBlur}
               onChange={(e) => setAppCardBlur(e.target.value)}
               disabled={busy}
+              options={[
+                { value: "", label: t("blurNone") },
+                { value: "sm", label: "sm" },
+                { value: "md", label: "md" },
+                { value: "lg", label: "lg" },
+                { value: "xl", label: "xl" },
+              ]}
               className={inputClass}
-            >
-              <option value="">{t("blurNone")}</option>
-              <option value="sm">sm</option>
-              <option value="md">md</option>
-              <option value="lg">lg</option>
-              <option value="xl">xl</option>
-            </select>
+            />
           </div>
 
           <div>
             <label htmlFor="qm-app-block" className="block text-[11px] font-medium mb-1">
               {t("metricBlockStyle")}
             </label>
-            <select
+            <DopameSelect
               id="qm-app-block"
+              aria-label={t("metricBlockStyle")}
               value={appBlockStyle}
               onChange={(e) => setAppBlockStyle(e.target.value)}
               disabled={busy}
+              options={[
+                { value: "refined", label: t("blockRefined") },
+                { value: "default", label: t("blockDefault") },
+              ]}
               className={inputClass}
-            >
-              <option value="refined">{t("blockRefined")}</option>
-              <option value="default">{t("blockDefault")}</option>
-            </select>
+            />
           </div>
 
           <div>

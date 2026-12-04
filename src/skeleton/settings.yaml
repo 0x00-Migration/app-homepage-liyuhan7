@@ -7,8 +7,9 @@ title: Homepage
 # theme: dark
 # color: slate
 headerStyle: boxedWidgets
-cardBlur: md
+# cardBlur omitted by default to keep scrolling & tab switches 60fps; background image is statically blurred
 blockStyle: refined
+useEqualHeights: true
 hideVersion: true
 quicklaunch:
   searchDescriptions: true
@@ -23,10 +24,14 @@ layout:
     tab: Dashboard
     style: row
     columns: 3
-  Dopame & Docs:
+  Live Feeds & Schedule:
     tab: Dashboard
     style: row
-    columns: 3
+    columns: 2
+  Dopame & Dev Portal:
+    tab: Dashboard
+    style: row
+    columns: 4
   Community & Docs:
     tab: Dashboard
     style: row
@@ -35,14 +40,14 @@ layout:
     tab: Dashboard
     style: row
     columns: 3
-  Developer Feeds:
-    tab: Feeds & Calendar
+  Engineering Feeds:
+    tab: More Feeds & Refs
     style: row
     columns: 2
-  Schedule:
-    tab: Feeds & Calendar
+  Self-Hosted Reference:
+    tab: More Feeds & Refs
     style: row
-    columns: 1
+    columns: 4
 
 providers:
   openweathermap: openweathermapapikey

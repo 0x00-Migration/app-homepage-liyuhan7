@@ -95,8 +95,13 @@ const DICTIONARY = {
     appArgs: "Arguments (optional, space-separated)",
     appArgsPlaceholder: "e.g. --new-window",
     addAppShortcut: "Add App Shortcut",
+    extractAppIcon: "Extract Icon",
+    extractingIcon: "Extracting...",
+    iconExtracted: "Extracted app icon ({{url}})",
+    iconExtractFailed: "Could not extract app icon automatically ({{reason}}). Fallback icon kept; you can also upload one in Assets.",
+    iconExtractNeedTarget: "Enter an executable path or protocol URI first.",
     appLauncherHint:
-      "Supported URI protocols: vscode, cursor, obsidian, notion, steam, weixin, wechat, feishu, lark, dingtalk, slack, discord, tg, mailto. Local executables must be saved in services.yaml or bookmarks.yaml before launching.",
+      "Leave icon as default to auto-extract the app's own icon on save. Supports Dopame OS apps, local executables/.lnk/.desktop, and desktop URI protocols.",
 
     // Appearance
     dashboardTitle: "Dashboard Title",
@@ -172,6 +177,12 @@ const DICTIONARY = {
     errInvalidFilename: "Invalid filename.",
     errUploadAsset: "Failed to upload asset.",
     errDeleteAsset: "Failed to delete asset.",
+    errRequiredServiceName: "Please enter a service name.",
+    errRequiredBookmarkName: "Please enter a bookmark name.",
+    errRequiredBookmarkHref: "Please enter a bookmark URL or app target.",
+    errRequiredAppName: "Please enter an app name.",
+    errRequiredProtocol: "Please enter a protocol URI (e.g. vscode:// or weixin://).",
+    errRequiredCommand: "Please enter an executable path or command.",
   },
   "zh-Hans": {
     // Bottom toolbar
@@ -266,8 +277,13 @@ const DICTIONARY = {
     appArgs: "启动参数（可选，空格分隔）",
     appArgsPlaceholder: "例如：--new-window",
     addAppShortcut: "添加应用卡片",
+    extractAppIcon: "提取应用图标",
+    extractingIcon: "提取中...",
+    iconExtracted: "已提取应用自身图标（{{url}}）",
+    iconExtractFailed: "未能自动提取该应用图标（{{reason}}），已保留默认图标，也可在「自定义资源」上传。",
+    iconExtractNeedTarget: "请先填写程序路径或协议地址。",
     appLauncherHint:
-      "支持的桌面协议：vscode、cursor、obsidian、notion、steam、weixin、wechat、feishu、lark、dingtalk、slack、discord、tg、mailto。本机可执行程序须先保存到 services.yaml 或 bookmarks.yaml 后才允许启动。",
+      "图标保持默认时保存将自动提取应用自身图标。支持 Dopame OS 应用、本机程序/.lnk/.desktop 及常用桌面协议。",
 
     // Appearance
     dashboardTitle: "仪表盘标题",
@@ -342,6 +358,12 @@ const DICTIONARY = {
     errInvalidFilename: "文件名不合法。",
     errUploadAsset: "上传资源失败。",
     errDeleteAsset: "删除资源失败。",
+    errRequiredServiceName: "请填写服务名称。",
+    errRequiredBookmarkName: "请填写书签名称。",
+    errRequiredBookmarkHref: "请填写书签链接或协议地址。",
+    errRequiredAppName: "请填写应用名称。",
+    errRequiredProtocol: "请填写协议地址（如 vscode://、weixin://）。",
+    errRequiredCommand: "请填写程序路径或命令。",
   },
 };
 
