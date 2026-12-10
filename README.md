@@ -78,16 +78,21 @@
   - 搜索栏：`combobox "Search…"`、`button "Submit search"`、`button "Search engine: Bing"`、`listbox "Select search engine"`、`listbox "Search suggestions"` 及对应 `option`。
   - 页签、主体与页脚：`tab "Dashboard"` / `"More Feeds & Refs"`、各分组折叠 `button`（含 `heading [level=2]`）、服务卡片与书签 `link`、左下角调色板 `button "Change color"`、底部 `button "Edit Config"` / `"Quick Launch"` / 语言切换按钮、右下角刷新与主题切换按钮。
   - 配置中心弹窗：`dialog [modal]`、5 页签 `tab`（含 `tab "Snapshots"` / `"快照与回滚"`）、自定义 `combobox`/`listbox` 下拉、快照操作控件（`button "Export Snapshot (JSON)"` / `"导出配置快照"`、`button "Import & Restore"` / `"导入快照恢复"`、`textbox` 备注输入、`button "Create Checkpoint"` / `"保存当前快照"`、历史快照 `button "Restore"` / `"回滚"`、`button "Delete"` / `"删除"` 及页内确认按钮）与 `role="status"` / `role="alert"` 反馈区（随语言自动切换中英文标签）。
-- **总管能调用**：`acde.config.jsonc` 声明 11 个读写与启动闭环 action，全面对齐官方 `acdev 1.2.3` 并由 `acde:actions` 动态注册：
-  - `list_services`（`readOnly: true`）：返回服务分组、卡片、`widgetType` 及实时 `siteMonitor` 状态与延迟。
-  - `list_bookmarks`（`readOnly: true`）：返回 `bookmarks.yaml` 全部书签分组与条目。
-  - `search_suggestions`（`readOnly: true`）：查询搜索联想建议（默认 `Bing`）。
-  - `get_system_resources`（`readOnly: true`）：读取主机 CPU、内存与磁盘用量。
-  - `add_bookmark` / `remove_bookmark`：向 `bookmarks.yaml` 新增或删除书签并持久化。
-  - `upsert_service` / `remove_service`：向 `services.yaml` 新增/更新（含任意 Widget 或应用启动目标）或删除服务卡片并持久化。
-  - `update_settings`（`destructive: false`）：更新 `settings.yaml` 中的外观与语言配置（含 `title`、`language: "en" | "zh-Hans"`、`headerStyle`、`cardBlur`、`blockStyle`、`theme`、`color`、`backgroundImage`、`hideVersion`）。
-  - `list_installed_apps`（`readOnly: true`）：通过 `acde:apps.list()` 列出当前已安装的 Dopame OS 应用。
-  - `launch_app`（`destructive: false`）：启动已安装 Dopame 应用（`dopame-app://` 或裸 ID）、已配置的本机程序（`dopame-exec://`）或安全桌面协议 URI。
+- **总管能调用**：`acde.config.jsonc` 声明 11 个读写与启动闭环 action，全面对齐官方 `acdev 1.2.3` 并由 `acde:actions` 动态注册；每个动作对应的核心任务、测试数据与预期结果如下：
+
+| 动作名称 | 风险标注 | 对应核心任务 / 扩展场景 | 测试数据（JSON 参数） | 预期结果 |
+| :--- | :--- | :--- | :--- | :--- |
+| `list_services` | `readOnly: true` | 核心 1（服务分组与卡片）+ 核心 4（`siteMonitor` 响应时间） | `{"includeStatus":true}` | 返回 `ok: true` 及 `output.groups`（含各服务分组卡片、`widgetType` 与实时 `siteMonitor` 状态/毫秒延迟） |
+| `list_bookmarks` | `readOnly: true` | 核心 2（书签分组与条目读取） | `{}` | 返回 `ok: true` 及 `output.groups`（含 `Community & Docs`、`Tools & Search` 等分组与书签名称/URL） |
+| `search_suggestions` | `readOnly: true` | 核心 3（后端代理搜索联想） | `{"query":"homepage","providerName":"Bing"}` | 返回 `ok: true`、`output.providerName: "Bing"` 及非空 `output.suggestions` 联想词数组 |
+| `get_system_resources` | `readOnly: true` | 核心 5（本机 CPU、内存、磁盘监控） | `{"diskTarget":"/"}` | 返回 `ok: true` 及本机 `output.cpu`、`output.memory` 与 `output.disk`（挂载点 `/` 容量与可用空间） |
+| `add_bookmark` | `destructive: false` | 核心 2 扩展（新增书签并持久化） | `{"group":"Tools & Search","name":"Example","href":"https://example.org","abbr":"EX"}` | 返回 `ok: true`、`output.persisted: true`，写入 `$ACDE_APP_DATA/config/bookmarks.yaml` 且重启后保留 |
+| `remove_bookmark` | `destructive: true` | 核心 2 扩展（删除书签，触发系统审批） | `{"group":"Tools & Search","name":"Example"}` | 系统确认框批准后返回 `ok: true`，从 `bookmarks.yaml` 移除对应书签并同步刷新页面 |
+| `upsert_service` | `destructive: false` | 核心 1 / 核心 4 扩展（新增或更新服务卡片） | `{"group":"Dopame & Dev Portal","name":"My API","href":"https://npmmirror.com","siteMonitor":"https://npmmirror.com"}` | 返回 `ok: true` 并持久化写入 `$ACDE_APP_DATA/config/services.yaml`，页面渲染新卡片及 `siteMonitor` 探测徽标 |
+| `remove_service` | `destructive: true` | 核心 1 扩展（删除服务卡片，触发系统审批） | `{"group":"Dopame & Dev Portal","name":"My API"}` | 系统确认框批准后返回 `ok: true`，从 `services.yaml` 移除对应卡片并同步刷新页面 |
+| `update_settings` | `destructive: false` | 新功能 1（外观与中英双语设置持久化） | `{"language":"zh-Hans"}` | 返回 `ok: true` 并更新 `$ACDE_APP_DATA/config/settings.yaml`，界面即时切换简体中文且重启后保持 |
+| `list_installed_apps` | `readOnly: true` | 新功能 3（列出已安装 Dopame 应用） | `{}` | 返回 `ok: true` 及经 `acde:apps.list()` 获取的已安装应用列表（含 `id`、`label`） |
+| `launch_app` | `destructive: false` | 核心 2 / 新功能 3（拉起 Dopame 应用或安全桌面目标） | `{"target":"dopame-app://files"}` | 返回 `ok: true`，经 `acde:open` 拉起目标应用（未配置 `dopame-exec://` 或非法协议返回错误拒绝） |
 
 ```powershell
 '{"includeStatus":true}' | acdev action homepage list_services -
